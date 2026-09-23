@@ -82,7 +82,7 @@ This creates the trunk, routes it to AssemblyAI, attaches your number to it, and
 
 ## Core examples
 
-Nine agent files. Four demonstrate a parameter, five demonstrate an integration.
+Ten agent files. Four demonstrate a parameter, five demonstrate an integration, and one is the VoxGuard hackathon safety agent.
 
 | `AGENT=` | Demonstrates | Requires |
 | --- | --- | --- |
@@ -91,6 +91,7 @@ Nine agent files. Four demonstrate a parameter, five demonstrate an integration.
 | [`turn-taking`](agents/turn-taking.jsonc) | silence thresholds and interruption handling | |
 | [`byo-llm`](agents/byo-llm.jsonc) | Claude through the AssemblyAI gateway, or your own endpoint | |
 | [`http-tools`](agents/http-tools.jsonc) | tools that AssemblyAI calls on the agent's behalf | |
+| [`voxguard`](agents/voxguard.jsonc) | financial social-engineering safety behavior for the VoxGuard hackathon agent | |
 | [`exa-search`](agents/exa-search.jsonc) | web search during a call | `EXA_API_KEY` |
 | [`airtable-crm`](agents/airtable-crm.jsonc) | reading a caller record and writing one back | `AIRTABLE_*` |
 | [`cal-booking`](agents/cal-booking.jsonc) | checking availability, then booking a slot | `CAL_*` |

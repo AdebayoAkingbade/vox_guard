@@ -9,6 +9,9 @@
   },
   "scripts": {
     "start": "node deployment/browser/server.mjs",
+    "test": "node --test voxguard/risk/*.test.mjs voxguard/firewall/*.test.mjs voxguard/live/*.test.mjs voxguard/permit/*.test.mjs",
+    "demo:firewall": "node voxguard/demo/firewall-demo.mjs",
+    "demo:permit": "node voxguard/demo/permit-gateway-demo.mjs",
     "publish": "node publish.mjs",
     "import": "node import.mjs",
     "phone": "node deployment/telephony/connect.mjs"

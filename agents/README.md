@@ -36,6 +36,7 @@ For credentials, write `${MY_KEY}` anywhere in the file and put the value in `.e
 | [turn-taking.jsonc](turn-taking.jsonc) | `input.turn_detection`, the silence thresholds and interruption handling |
 | [byo-llm.jsonc](byo-llm.jsonc) | `llm`, pointing at the AssemblyAI gateway or any OpenAI-compatible endpoint |
 | [http-tools.jsonc](http-tools.jsonc) | `tools[].http`, requests AssemblyAI makes on the agent's behalf |
+| [voxguard.jsonc](voxguard.jsonc) | the VoxGuard hackathon agent for financial social-engineering safety |
 | [exa-search.jsonc](exa-search.jsonc) | the same mechanism with an API key attached |
 | [airtable-crm.jsonc](airtable-crm.jsonc) | one tool that reads records and one that writes them |
 | [cal-booking.jsonc](cal-booking.jsonc) | two tools used in sequence: check availability, then book |

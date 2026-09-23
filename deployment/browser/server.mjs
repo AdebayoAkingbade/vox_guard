@@ -7,13 +7,18 @@
 
 import http from 'node:http'
 import { aai, loadEnv, publishAgent, readAgent, required, storedAgentId } from '../../lib.mjs'
+import { VOXGUARD_ACTION_TOOL } from '../../voxguard/live/intent-tool.mjs'
+import { createLiveSessionStore } from '../../voxguard/live/session-store.mjs'
 
 loadEnv()
 required('ASSEMBLYAI_API_KEY', 'get one at https://www.assemblyai.com/dashboard/api-keys')
 
+const AGENT_CONFIG_NAME = process.env.AGENT || 'minimal'
+const VOXGUARD_LIVE_ENABLED = AGENT_CONFIG_NAME === 'voxguard' || process.env.VOXGUARD_LIVE === '1'
+
 // A published id means the agent is managed elsewhere, so use it as it is.
 const AGENT = await (async () => {
-  const name = process.env.AGENT || 'minimal'
+  const name = AGENT_CONFIG_NAME
   const known = storedAgentId(name)
   if (known) {
     try {
@@ -36,6 +41,9 @@ const AGENT = await (async () => {
 })()
 
 console.log(`Agent: ${AGENT.id}`)
+if (VOXGUARD_LIVE_ENABLED) console.log('VoxGuard live security pipeline: enabled')
+
+const voxGuardSessions = createLiveSessionStore()
 
 // --- client ----------------------------------------------------------------
 // Stringified and served as /app.js.
@@ -45,6 +53,8 @@ const $ = (id) => document.getElementById(id)
 // ignore the rate an AudioContext asks for.
 const WIRE_RATE = 24_000
 const AGENT = window.AGENT
+const VOXGUARD_ACTION_TOOL = window.VOXGUARD_ACTION_TOOL
+const VOXGUARD_ACTION_TOOL_NAME = VOXGUARD_ACTION_TOOL?.name
 
 // Scratch buffers are reused: allocating on the audio thread causes glitches.
 const CAPTURE_WORKLET = `
@@ -183,6 +193,10 @@ const blobUrl = (code) =>
   URL.createObjectURL(new Blob([code], { type: 'application/javascript' }))
 
 let ws, captureCtx, playbackCtx, playback, mic, callStart, timer
+let voxguardSessionId = null
+let lastReplyEvent = null
+let pendingToolResults = []
+let voxguardQueue = Promise.resolve()
 
 // --- microphones ---
 // Labels stay empty until mic permission is granted, so this runs again after
@@ -222,7 +236,7 @@ $('log-toggle').onclick = () => {
 let agentLoaded = false
 
 function showTab(name) {
-  for (const tab of ['events', 'agent']) {
+  for (const tab of ['events', 'security', 'agent']) {
     $('tab-' + tab).classList.toggle('on', tab === name)
     $(tab + '-body').hidden = tab !== name
   }
@@ -243,6 +257,7 @@ function showTab(name) {
   }
 }
 $('tab-events').onclick = () => showTab('events')
+$('tab-security').onclick = () => showTab('security')
 $('tab-agent').onclick = () => showTab('agent')
 
 async function addWorklet(ctx, code, name) {
@@ -316,11 +331,15 @@ async function start() {
       logEvent('up', 'session.update', AGENT.id)
     }
 
-    ws.onmessage = ({ data }) => {
+    ws.onmessage = async ({ data }) => {
       const msg = JSON.parse(data)
       switch (msg.type) {
         case 'session.ready':
           ready = true
+          voxguardSessionId = msg.session_id
+          lastReplyEvent = null
+          pendingToolResults = []
+          voxguardQueue = Promise.resolve()
           callStart = Date.now()
           timer = setInterval(tick, 1000)
           tick()
@@ -329,16 +348,23 @@ async function start() {
           $('btn').textContent = 'End call'
           $('btn').classList.add('live')
           logEvent('down', msg.type, msg.session_id)
+          if (VOXGUARD_ACTION_TOOL) {
+            ws.send(JSON.stringify({ type: 'session.update', session: { tools: [VOXGUARD_ACTION_TOOL] } }))
+            logEvent('up', 'session.update', 'VoxGuard tool')
+          }
+          startVoxGuardSession(msg.session_id)
           break
 
         case 'input.speech.started':
           // Barge-in: empty the ring buffer so the agent stops mid-word.
           playback?.port.postMessage('stop')
+          lastReplyEvent = msg.type
           setStatus('listening')
           logEvent('down', msg.type)
           break
 
         case 'reply.started':
+          lastReplyEvent = msg.type
           setStatus('speaking')
           logEvent('down', msg.type)
           break
@@ -353,8 +379,14 @@ async function start() {
         }
 
         case 'reply.done':
+          lastReplyEvent = msg.type
           setStatus('listening')
-          if (msg.status === 'interrupted') playback?.port.postMessage('stop')
+          if (msg.status === 'interrupted') {
+            playback?.port.postMessage('stop')
+            pendingToolResults = []
+          } else {
+            flushPendingToolResults()
+          }
           logEvent('down', msg.type, msg.status)
           break
 
@@ -378,6 +410,7 @@ async function start() {
         case 'transcript.user':
           addLine('you', msg.text)
           logEvent('down', msg.type, msg.text)
+          updateVoxGuardTurn(msg)
           break
 
         case 'transcript.agent':
@@ -387,10 +420,10 @@ async function start() {
           break
 
         case 'tool.call': {
-          // http tools run on AssemblyAI's side; no result comes back here.
           const args = JSON.stringify(msg.arguments ?? {})
           addLine('tool', `${msg.name}(${args})`)
           logEvent('down', msg.type, `${msg.name} ${args}`)
+          if (msg.name === VOXGUARD_ACTION_TOOL_NAME) handleVoxGuardToolCall(msg)
           break
         }
 
@@ -409,8 +442,18 @@ async function start() {
       }
     }
 
-    ws.onclose = () => { setStatus('idle'); reset() }
-    ws.onerror = () => { setStatus('error', 'connection failed'); reset() }
+    ws.onclose = () => {
+      if (voxguardSessionId) endVoxGuardSession(voxguardSessionId)
+      voxguardSessionId = null
+      setStatus('idle')
+      reset()
+    }
+    ws.onerror = () => {
+      if (voxguardSessionId) endVoxGuardSession(voxguardSessionId)
+      voxguardSessionId = null
+      setStatus('error', 'connection failed')
+      reset()
+    }
   } catch (error) {
     setStatus('error', error.message)
     reset()
@@ -432,6 +475,11 @@ function stop() {
   captureCtx?.close()
   playbackCtx?.close()
   captureCtx = playbackCtx = playback = mic = null
+  if (voxguardSessionId) endVoxGuardSession(voxguardSessionId)
+  voxguardSessionId = null
+  lastReplyEvent = null
+  pendingToolResults = []
+  voxguardQueue = Promise.resolve()
   reset()
   setStatus('idle')
 }
@@ -461,6 +509,131 @@ function tick() {
   $('elapsed').textContent =
     Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
   $('cost').textContent = '$' + (seconds * COST_PER_SECOND).toFixed(3)
+}
+
+// --- VoxGuard live security -----------------------------------------------
+async function postJson(url, body) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error(await res.text())
+  return res.json()
+}
+
+function startVoxGuardSession(sessionId) {
+  enqueueVoxGuard(() => postJson('/voxguard/session/start', { sessionId }))
+    .then(({ snapshot }) => renderSecurity(snapshot))
+    .catch((error) => renderSecurityError(error))
+}
+
+function endVoxGuardSession(sessionId) {
+  postJson('/voxguard/session/end', { sessionId }).catch(() => {})
+}
+
+function updateVoxGuardTurn(event) {
+  if (!voxguardSessionId) return
+  enqueueVoxGuard(() => postJson('/voxguard/turn', { sessionId: voxguardSessionId, event }))
+    .then(({ snapshot }) => renderSecurity(snapshot))
+    .catch((error) => renderSecurityError(error))
+}
+
+function handleVoxGuardToolCall(toolCall) {
+  if (!voxguardSessionId) voxguardSessionId = 'browser-local'
+  enqueueVoxGuard(() => postJson('/voxguard/intent', { sessionId: voxguardSessionId, toolCall }))
+    .then(({ snapshot, toolResult }) => {
+      renderSecurity(snapshot)
+      pendingToolResults.push({ call_id: toolCall.call_id, result: toolResult })
+      flushPendingToolResults()
+    })
+    .catch((error) => {
+      renderSecurityError(error)
+      pendingToolResults.push({
+        call_id: toolCall.call_id,
+        result: {
+          type: 'VOXGUARD_SECURITY_DECISION',
+          status: 'DENIED',
+          decision: 'DENY',
+          eligibleForFutureGateway: false,
+          spokenResponse: "I couldn't complete the local safety check. No money has been moved.",
+          reasonCodes: ['LOCAL_PIPELINE_ERROR'],
+        },
+      })
+      flushPendingToolResults()
+    })
+}
+
+function enqueueVoxGuard(work) {
+  voxguardQueue = voxguardQueue.catch(() => {}).then(work)
+  return voxguardQueue
+}
+
+function flushPendingToolResults() {
+  if (lastReplyEvent !== 'reply.done' || !pendingToolResults.length || ws?.readyState !== 1) return
+  for (const pending of pendingToolResults) {
+    ws.send(
+      JSON.stringify({
+        type: 'tool.result',
+        call_id: pending.call_id,
+        result: JSON.stringify(pending.result),
+      })
+    )
+    logEvent('up', 'tool.result', pending.call_id)
+  }
+  pendingToolResults = []
+}
+
+function securityRow(label, value, cls) {
+  const row = document.createElement('div')
+  row.className = 'security-row' + (cls ? ' ' + cls : '')
+  const key = document.createElement('span')
+  key.className = 'security-key'
+  key.textContent = label
+  const body = document.createElement('span')
+  body.className = 'security-value'
+  body.textContent = value || 'none'
+  row.append(key, body)
+  return row
+}
+
+function renderSecurity(snapshot) {
+  const body = $('security-body')
+  body.replaceChildren()
+  if (!snapshot) {
+    body.append(Object.assign(document.createElement('div'), { className: 'empty', textContent: 'No security state yet.' }))
+    return
+  }
+
+  const decision = snapshot.decision?.decision || 'NO_DECISION'
+  const proposal = snapshot.proposal
+  const reasons = snapshot.decision?.reasonCodes?.join(', ') || snapshot.notice?.code || 'none'
+  const riskSignals = snapshot.risk?.signals?.join(', ') || 'none'
+  const gateway = snapshot.decision?.eligibleForFutureGateway ? 'eligible only; not executed' : 'not eligible'
+  const panel = document.createElement('div')
+  panel.className = 'security-panel decision-' + decision.toLowerCase()
+  panel.append(
+    securityRow('Status', snapshot.status, 'strong'),
+    securityRow('Decision', decision),
+    securityRow('Future gateway', gateway),
+    securityRow('Action', proposal?.actionType || 'none'),
+    securityRow('Amount', proposal?.amountText || 'unresolved amount'),
+    securityRow('Beneficiary', proposal?.beneficiaryText || 'unresolved beneficiary'),
+    securityRow('Revision', proposal ? String(proposal.revision) : 'none'),
+    securityRow('Risk signals', riskSignals),
+    securityRow('Reasons', reasons),
+    securityRow('Spoken', snapshot.spokenResponse || 'none')
+  )
+  body.append(panel)
+}
+
+function renderSecurityError(error) {
+  const body = $('security-body')
+  body.replaceChildren()
+  const el = document.createElement('div')
+  el.className = 'empty error-text'
+  el.textContent = error?.message || 'Local security check failed.'
+  body.append(el)
 }
 
 // --- transcript ---
@@ -739,6 +912,18 @@ const HTML = `<!DOCTYPE html>
   #agent-body pre { font-family: var(--font-mono); font-size: 12px;
                     line-height: 1.6; color: var(--text); white-space: pre-wrap;
                     word-break: break-word; }
+  .security-panel { display: flex; flex-direction: column; gap: 10px;
+                    font-family: var(--font-mono); font-size: 12px; line-height: 1.45; }
+  .security-row { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 10px;
+                  padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+  .security-row:last-child { border-bottom: none; padding-bottom: 0; }
+  .security-key { color: var(--text-faint); }
+  .security-value { color: var(--text); overflow-wrap: anywhere; }
+  .security-row.strong .security-value, .decision-allow .security-row:first-child .security-value {
+    color: var(--green-500);
+  }
+  .decision-deny .security-row:first-child .security-value { color: var(--error); }
+  .error-text { color: var(--error); }
 </style>
 </head>
 <body>
@@ -764,6 +949,7 @@ const HTML = `<!DOCTYPE html>
       <div class="pane-head">
         <span class="tabs">
           <button class="ghost tab on" id="tab-events">Events</button>
+          <button class="ghost tab" id="tab-security">Security</button>
           <button class="ghost tab" id="tab-agent">Agent</button>
         </span>
         <button class="ghost" id="log-toggle">Hide</button>
@@ -771,13 +957,19 @@ const HTML = `<!DOCTYPE html>
       <div class="pane-body" id="events-body">
         <div class="empty">Every websocket frame, both directions. Repeats collapse into a count.</div>
       </div>
+      <div class="pane-body" id="security-body" hidden>
+        <div class="empty">No security state yet.</div>
+      </div>
       <div class="pane-body" id="agent-body" hidden>
         <div class="empty">Loading the published agent.</div>
       </div>
     </section>
   </div>
 </main>
-<script>window.AGENT = ${JSON.stringify(AGENT).replace(/</g, '\\u003c')}</script>
+<script>
+window.AGENT = ${JSON.stringify(AGENT).replace(/</g, '\\u003c')}
+window.VOXGUARD_ACTION_TOOL = ${JSON.stringify(VOXGUARD_LIVE_ENABLED ? VOXGUARD_ACTION_TOOL : null).replace(/</g, '\\u003c')}
+</script>
 <script src="/app.js"></script>
 </body>
 </html>`
@@ -796,34 +988,76 @@ function publicAgent(agent) {
   return copy
 }
 
+async function readJson(req) {
+  let body = ''
+  for await (const chunk of req) {
+    body += chunk
+    if (body.length > 1_000_000) {
+      const error = new Error('request body too large')
+      error.statusCode = 413
+      throw error
+    }
+  }
+  return body ? JSON.parse(body) : {}
+}
+
+function sendJson(res, status, value) {
+  res.writeHead(status, { 'content-type': 'application/json' })
+  res.end(JSON.stringify(value))
+}
+
 const server = http.createServer(async (req, res) => {
-  if (req.url === '/agent') {
+  const url = new URL(req.url, 'http://localhost')
+  if (url.pathname === '/agent') {
     try {
       const agent = await aai(`/agents/${AGENT.id}`)
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(publicAgent(agent)))
+      sendJson(res, 200, publicAgent(agent))
     } catch (error) {
       console.error(error.message)
-      res.writeHead(502, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ error: 'could not load the agent' }))
+      sendJson(res, 502, { error: 'could not load the agent' })
     }
     return
   }
-  if (req.url === '/token') {
+  if (url.pathname === '/token') {
     try {
       const token = await aai('/token?product=voice_agent&expires_in_seconds=60')
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(token))
+      sendJson(res, 200, token)
     } catch (error) {
       console.error(error.message)
-      res.writeHead(502, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ error: 'token request failed' }))
+      sendJson(res, 502, { error: 'token request failed' })
     }
     return
   }
-  if (req.url === '/app.js') {
+  if (url.pathname === '/app.js') {
     res.writeHead(200, { 'content-type': 'text/javascript' })
     res.end('(' + clientApp.toString() + ')();')
+    return
+  }
+  if (req.method === 'POST' && url.pathname.startsWith('/voxguard/')) {
+    try {
+      const body = await readJson(req)
+      if (url.pathname === '/voxguard/session/start') {
+        sendJson(res, 200, { snapshot: voxGuardSessions.start(body.sessionId) })
+        return
+      }
+      if (url.pathname === '/voxguard/session/end') {
+        voxGuardSessions.end(body.sessionId)
+        sendJson(res, 200, { ok: true })
+        return
+      }
+      if (url.pathname === '/voxguard/turn') {
+        sendJson(res, 200, { snapshot: voxGuardSessions.ingestTranscript(body.sessionId, body.event) })
+        return
+      }
+      if (url.pathname === '/voxguard/intent') {
+        sendJson(res, 200, voxGuardSessions.ingestIntent(body.sessionId, body.toolCall))
+        return
+      }
+      sendJson(res, 404, { error: 'not found' })
+    } catch (error) {
+      console.error(error.message)
+      sendJson(res, error.statusCode || 400, { error: error.message || 'bad request' })
+    }
     return
   }
   res.writeHead(200, { 'content-type': 'text/html' })
