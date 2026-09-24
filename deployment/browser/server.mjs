@@ -9,12 +9,15 @@ import http from 'node:http'
 import { aai, loadEnv, publishAgent, readAgent, required, storedAgentId } from '../../lib.mjs'
 import { VOXGUARD_ACTION_TOOL } from '../../voxguard/live/intent-tool.mjs'
 import { createLiveSessionStore } from '../../voxguard/live/session-store.mjs'
+import { browserClientStateSource } from './voxguard-client-state.mjs'
+import { handleVoxGuardPost } from './voxguard-http.mjs'
 
 loadEnv()
 required('ASSEMBLYAI_API_KEY', 'get one at https://www.assemblyai.com/dashboard/api-keys')
 
 const AGENT_CONFIG_NAME = process.env.AGENT || 'minimal'
 const VOXGUARD_LIVE_ENABLED = AGENT_CONFIG_NAME === 'voxguard' || process.env.VOXGUARD_LIVE === '1'
+const LOCAL_AGENT_CONFIG = readAgent(AGENT_CONFIG_NAME)
 
 // A published id means the agent is managed elsewhere, so use it as it is.
 const AGENT = await (async () => {
@@ -23,13 +26,16 @@ const AGENT = await (async () => {
   if (known) {
     try {
       const agent = await aai(`/agents/${known}`)
-      return { id: known, name: agent.name || 'Your agent' }
+      return {
+        id: known,
+        name: LOCAL_AGENT_CONFIG.name || agent.name || 'Your agent',
+      }
     } catch (error) {
       console.error(`Could not load agent ${known}: ${error.message}`)
       process.exit(1)
     }
   }
-  const agent = readAgent(name)
+  const agent = LOCAL_AGENT_CONFIG
   try {
     const { id, created } = await publishAgent(agent, { name, reuseByName: true })
     console.log(`${created ? 'Created' : 'Updated'} "${agent.name}" from agents/${name}.jsonc`)
@@ -44,6 +50,8 @@ console.log(`Agent: ${AGENT.id}`)
 if (VOXGUARD_LIVE_ENABLED) console.log('VoxGuard live security pipeline: enabled')
 
 const voxGuardSessions = createLiveSessionStore()
+const DISPLAY_AGENT = VOXGUARD_LIVE_ENABLED ? { ...AGENT, name: 'Nues' } : AGENT
+const PROTECTION_LABEL = VOXGUARD_LIVE_ENABLED ? 'Protected by VoxGuard' : ''
 
 // --- client ----------------------------------------------------------------
 // Stringified and served as /app.js.
@@ -194,9 +202,14 @@ const blobUrl = (code) =>
 
 let ws, captureCtx, playbackCtx, playback, mic, callStart, timer
 let voxguardSessionId = null
+let voxguardVoiceActive = false
 let lastReplyEvent = null
 let pendingToolResults = []
 let voxguardQueue = Promise.resolve()
+let lastSecuritySnapshot = null
+const toolResultTracker = createToolResultTracker()
+const latencyTracker = createClientLatencyTracker()
+const earlyProtectiveMonitor = createClientEarlyProtectiveMonitor()
 
 // --- microphones ---
 // Labels stay empty until mic permission is granted, so this runs again after
@@ -276,6 +289,8 @@ async function start() {
   setStatus('connecting')
 
   try {
+    await prepareVoxGuardForNewVoiceSession()
+
     // The API key never reaches the page; this token expires in 60 seconds.
     const res = await fetch('/token')
     if (!res.ok) {
@@ -311,34 +326,43 @@ async function start() {
     const url = new URL('wss://agents.assemblyai.com/v1/ws')
     url.searchParams.set('token', token)
     ws = new WebSocket(url)
-    let ready = false
+    const socket = ws
+    const startup = createAssemblyAISessionStartupState()
+    let terminalStartupError = false
 
     // The API takes base64 inside JSON, not binary frames.
     capture.port.onmessage = ({ data }) => {
-      if (!ready || ws.readyState !== 1) return
+      if (!startup.canSendAudio(socket.readyState)) return
       const bytes = new Uint8Array(data)
       let binary = ''
       for (let i = 0; i < bytes.length; i += 0x8000) {
         binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
       }
-      ws.send(JSON.stringify({ type: 'input.audio', audio: btoa(binary) }))
+      socket.send(JSON.stringify({ type: 'input.audio', audio: btoa(binary) }))
       logEvent('up', 'input.audio')
     }
 
     // Everything about the agent lives server-side; the session just names it.
     ws.onopen = () => {
-      ws.send(JSON.stringify({ type: 'session.update', session: { agent_id: AGENT.id } }))
-      logEvent('up', 'session.update', AGENT.id)
+      const frame = startup.buildInitialUpdate(AGENT)
+      if (!frame) return
+      socket.send(JSON.stringify(frame))
+      logEvent('up', 'session.update', describeAssemblyAISessionUpdate(frame))
     }
 
     ws.onmessage = async ({ data }) => {
       const msg = JSON.parse(data)
       switch (msg.type) {
         case 'session.ready':
-          ready = true
+          if (!startup.markReady(msg.session_id)) break
           voxguardSessionId = msg.session_id
+          voxguardVoiceActive = true
           lastReplyEvent = null
           pendingToolResults = []
+          toolResultTracker.reset()
+          latencyTracker.reset()
+          earlyProtectiveMonitor.reset()
+          lastSecuritySnapshot = null
           voxguardQueue = Promise.resolve()
           callStart = Date.now()
           timer = setInterval(tick, 1000)
@@ -349,7 +373,7 @@ async function start() {
           $('btn').classList.add('live')
           logEvent('down', msg.type, msg.session_id)
           if (VOXGUARD_ACTION_TOOL) {
-            ws.send(JSON.stringify({ type: 'session.update', session: { tools: [VOXGUARD_ACTION_TOOL] } }))
+            socket.send(JSON.stringify(buildAssemblyAIToolSessionUpdate(VOXGUARD_ACTION_TOOL)))
             logEvent('up', 'session.update', 'VoxGuard tool')
           }
           startVoxGuardSession(msg.session_id)
@@ -358,18 +382,32 @@ async function start() {
         case 'input.speech.started':
           // Barge-in: empty the ring buffer so the agent stops mid-word.
           playback?.port.postMessage('stop')
+          noteLatency('speechStarted')
+          if (lastReplyEvent === 'reply.started') {
+            noteLatency('interruptionDetected')
+            noteLatency('audioStopped')
+          }
           lastReplyEvent = msg.type
           setStatus('listening')
+          logEvent('down', msg.type)
+          updateVoxGuardConversationEvent(msg)
+          break
+
+        case 'input.speech.stopped':
+          noteLatency('speechStopped')
           logEvent('down', msg.type)
           break
 
         case 'reply.started':
+          noteLatency('replyStarted')
           lastReplyEvent = msg.type
           setStatus('speaking')
           logEvent('down', msg.type)
+          updateVoxGuardConversationEvent(msg)
           break
 
         case 'reply.audio': {
+          noteLatency('firstReplyAudio')
           const raw = atob(msg.data)
           const bytes = new Uint8Array(raw.length)
           for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
@@ -379,6 +417,7 @@ async function start() {
         }
 
         case 'reply.done':
+          noteLatency('replyCompleted')
           lastReplyEvent = msg.type
           setStatus('listening')
           if (msg.status === 'interrupted') {
@@ -388,12 +427,15 @@ async function start() {
             flushPendingToolResults()
           }
           logEvent('down', msg.type, msg.status)
+          updateVoxGuardConversationEvent(msg)
           break
 
         // text is the full transcript so far, so it replaces.
         case 'transcript.user.delta':
-          partial('you', msg.text)
+          noteLatency('firstTranscriptDelta')
+          partial('you', redactClientSecretText(msg.text))
           logEvent('down', msg.type, msg.text)
+          handleEarlyProtectivePartial(msg)
           break
 
         // delta is the next word only, so it appends.
@@ -408,9 +450,10 @@ async function start() {
           break
 
         case 'transcript.user':
-          addLine('you', msg.text)
+          noteLatency('finalTranscript')
+          addLine('you', redactClientSecretText(msg.text))
           logEvent('down', msg.type, msg.text)
-          updateVoxGuardTurn(msg)
+          updateVoxGuardTurn({ ...msg, text: redactClientSecretText(msg.text) })
           break
 
         case 'transcript.agent':
@@ -420,22 +463,34 @@ async function start() {
           break
 
         case 'tool.call': {
-          const args = JSON.stringify(msg.arguments ?? {})
-          addLine('tool', `${msg.name}(${args})`)
-          logEvent('down', msg.type, `${msg.name} ${args}`)
+          noteLatency('toolCandidate')
+          const args = msg.arguments ?? {}
+          logEvent('down', msg.type, formatToolTelemetry(msg.name, args))
           if (msg.name === VOXGUARD_ACTION_TOOL_NAME) handleVoxGuardToolCall(msg)
           break
         }
 
         case 'session.ended':
           logEvent('down', msg.type)
-          ws.close()
+          socket.close()
           break
 
-        case 'session.error':
-          setStatus('error', msg.message)
-          logEvent('down', msg.type, `${msg.code}: ${msg.message}`)
+        case 'session.error': {
+          const handled = startup.handleSessionError(msg)
+          setStatus('error', handled.detail)
+          logEvent('down', msg.type, handled.detail)
+          console.warn('AssemblyAI session error', {
+            code: redactAssemblyAIErrorText(msg.code),
+            message: redactAssemblyAIErrorText(msg.message),
+          })
+          if (handled.terminal) {
+            terminalStartupError = true
+            cleanupAudioResources()
+            if (socket.readyState <= 1) socket.close()
+            reset()
+          }
           break
+        }
 
         default:
           logEvent('down', msg.type)
@@ -443,14 +498,14 @@ async function start() {
     }
 
     ws.onclose = () => {
-      if (voxguardSessionId) endVoxGuardSession(voxguardSessionId)
-      voxguardSessionId = null
-      setStatus('idle')
+      if (ws === socket) ws = null
+      endVoxGuardVoiceTransport()
+      if (!terminalStartupError) setStatus('idle')
       reset()
     }
     ws.onerror = () => {
-      if (voxguardSessionId) endVoxGuardSession(voxguardSessionId)
-      voxguardSessionId = null
+      if (ws === socket) ws = null
+      endVoxGuardVoiceTransport()
       setStatus('error', 'connection failed')
       reset()
     }
@@ -470,18 +525,27 @@ function stop() {
   } else {
     ws?.close()
   }
-  playback?.port.postMessage('stop')
-  mic?.getTracks().forEach((track) => track.stop())
-  captureCtx?.close()
-  playbackCtx?.close()
-  captureCtx = playbackCtx = playback = mic = null
-  if (voxguardSessionId) endVoxGuardSession(voxguardSessionId)
-  voxguardSessionId = null
+  cleanupAudioResources()
+  endVoxGuardVoiceTransport()
   lastReplyEvent = null
   pendingToolResults = []
+  toolResultTracker.reset()
+  earlyProtectiveMonitor.reset()
   voxguardQueue = Promise.resolve()
   reset()
   setStatus('idle')
+}
+
+function cleanupAudioResources() {
+  try {
+    playback?.port.postMessage('stop')
+  } catch {}
+  mic?.getTracks().forEach((track) => track.stop())
+  const captureClose = captureCtx?.close?.()
+  const playbackClose = playbackCtx?.close?.()
+  captureClose?.catch?.(() => {})
+  playbackClose?.catch?.(() => {})
+  captureCtx = playbackCtx = playback = mic = null
 }
 
 function reset() {
@@ -518,38 +582,129 @@ async function postJson(url, body) {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   })
-  if (!res.ok) throw new Error(await res.text())
-  return res.json()
+  const text = await res.text()
+  let payload = null
+  try {
+    payload = text ? JSON.parse(text) : {}
+  } catch {
+    payload = { error: text || 'request failed' }
+  }
+  if (!res.ok) {
+    const error = new Error(safeVoxGuardErrorMessage({ message: payload?.error }, 'Local security request failed.'))
+    error.status = res.status
+    error.payload = payload
+    throw error
+  }
+  return payload
 }
 
 function startVoxGuardSession(sessionId) {
   enqueueVoxGuard(() => postJson('/voxguard/session/start', { sessionId }))
-    .then(({ snapshot }) => renderSecurity(snapshot))
+    .then(({ snapshot }) => {
+      voxguardSessionId = snapshot?.session?.id || snapshot?.sessionId || sessionId
+      voxguardVoiceActive = snapshot?.voice?.active === true
+      renderSecurity(snapshot)
+    })
     .catch((error) => renderSecurityError(error))
 }
 
-function endVoxGuardSession(sessionId) {
-  postJson('/voxguard/session/end', { sessionId }).catch(() => {})
+function prepareVoxGuardForNewVoiceSession() {
+  const sessionId = voxguardSessionId
+  if (!sessionId) return Promise.resolve()
+  voxguardSessionId = null
+  voxguardVoiceActive = false
+  return postJson('/voxguard/session/cancel', { sessionId })
+    .then(({ snapshot }) => renderSecurity(snapshot))
+    .catch((error) => {
+      const inactive = deactivateVoxGuardSnapshot(lastSecuritySnapshot, [CLIENT_EXECUTION_REASONS.NO_BROWSER_SESSION])
+      if (inactive) renderSecurity(inactive)
+      console.warn('VoxGuard previous session cancellation failed', { message: safeVoxGuardErrorMessage(error) })
+    })
+}
+
+function endVoxGuardVoiceSession(sessionId) {
+  return postJson('/voxguard/session/voice-end', { sessionId })
+    .then(({ snapshot }) => renderSecurity(snapshot))
+    .catch((error) => {
+      console.warn('VoxGuard voice-end failed', { message: safeVoxGuardErrorMessage(error) })
+    })
+}
+
+function endVoxGuardVoiceTransport() {
+  const sessionId = voxguardSessionId
+  if (!sessionId) {
+    const inactive = deactivateVoxGuardSnapshot(lastSecuritySnapshot, [CLIENT_EXECUTION_REASONS.NO_BROWSER_SESSION])
+    if (inactive) renderSecurity(inactive)
+    return
+  }
+  if (!voxguardVoiceActive) return
+  voxguardVoiceActive = false
+  endVoxGuardVoiceSession(sessionId)
 }
 
 function updateVoxGuardTurn(event) {
   if (!voxguardSessionId) return
-  enqueueVoxGuard(() => postJson('/voxguard/turn', { sessionId: voxguardSessionId, event }))
+  enqueueVoxGuard(() => postJson('/voxguard/turn', { sessionId: voxguardSessionId, event: redactClientPayload(event) }))
     .then(({ snapshot }) => renderSecurity(snapshot))
     .catch((error) => renderSecurityError(error))
 }
 
+function handleEarlyProtectivePartial(event) {
+  const advisory = earlyProtectiveMonitor.observe({
+    text: event?.text || '',
+    itemId: event?.item_id || 'partial',
+  })
+  if (!advisory) return
+  playback?.port.postMessage('stop')
+  noteLatency('interruptionDetected')
+  noteLatency('audioStopped')
+  addLine('agent', advisory.warning)
+  logEvent('down', 'early.protective', `${advisory.signal} ${advisory.redactedText || ''}`)
+}
+
+function updateVoxGuardConversationEvent(event) {
+  if (!voxguardSessionId) return
+  const safeEvent = {
+    type: event?.type,
+    status: event?.status,
+    reply_id: event?.reply_id,
+    timestamp: new Date().toISOString(),
+  }
+  enqueueVoxGuard(() => postJson('/voxguard/conversation-event', { sessionId: voxguardSessionId, event: safeEvent }))
+    .then(({ snapshot }) => renderSecurity(snapshot))
+    .catch((error) => {
+      console.warn('VoxGuard conversation event failed', { message: safeVoxGuardErrorMessage(error) })
+    })
+}
+
 function handleVoxGuardToolCall(toolCall) {
-  if (!voxguardSessionId) voxguardSessionId = 'browser-local'
-  enqueueVoxGuard(() => postJson('/voxguard/intent', { sessionId: voxguardSessionId, toolCall }))
+  if (!voxguardSessionId) {
+    const inactive = deactivateVoxGuardSnapshot(lastSecuritySnapshot, [CLIENT_EXECUTION_REASONS.NO_BROWSER_SESSION])
+    if (inactive) renderSecurity(inactive)
+    queuePendingToolResult({
+      call_id: toolCall.call_id,
+      result: {
+        type: 'VOXGUARD_SECURITY_DECISION',
+        status: 'DENIED',
+        decision: 'DENY',
+        eligibleForFutureGateway: false,
+        spokenResponse: "I couldn't find the active local safety session. No money has been moved.",
+        reasonCodes: [CLIENT_EXECUTION_REASONS.NO_BROWSER_SESSION],
+      },
+    })
+    flushPendingToolResults()
+    return
+  }
+  enqueueVoxGuard(() => postJson('/voxguard/intent', { sessionId: voxguardSessionId, toolCall: redactClientPayload(toolCall) }))
     .then(({ snapshot, toolResult }) => {
+      noteLatency('policyDecision')
       renderSecurity(snapshot)
-      pendingToolResults.push({ call_id: toolCall.call_id, result: toolResult })
+      queuePendingToolResult({ call_id: toolCall.call_id, result: toolResult })
       flushPendingToolResults()
     })
     .catch((error) => {
       renderSecurityError(error)
-      pendingToolResults.push({
+      queuePendingToolResult({
         call_id: toolCall.call_id,
         result: {
           type: 'VOXGUARD_SECURITY_DECISION',
@@ -564,9 +719,85 @@ function handleVoxGuardToolCall(toolCall) {
     })
 }
 
+function executeVoxGuardDemo() {
+  if (!voxguardSessionId) {
+    const execution = makeVoxGuardBlockedExecution(
+      [CLIENT_EXECUTION_REASONS.NO_BROWSER_SESSION],
+      'Execution request failed.'
+    )
+    renderSecurity(deactivateVoxGuardSnapshot(lastSecuritySnapshot, execution.reasonCodes), execution)
+    logEvent('up', 'voxguard.execute-demo', execution.status + ' ' + execution.reasonCodes.join(', '))
+    console.warn('VoxGuard execute-demo blocked', { reasonCodes: execution.reasonCodes })
+    return
+  }
+  enqueueVoxGuard(() => postJson('/voxguard/session/execute-demo', { sessionId: voxguardSessionId }))
+    .then(({ snapshot, execution }) => {
+      renderSecurity(snapshot, execution)
+      const display = deriveVoxGuardExecutionDisplay(execution)
+      const status = display?.status || 'BLOCKED'
+      const reasons = display?.reasonCodes?.length ? ' ' + display.reasonCodes.join(', ') : ''
+      logEvent('up', 'voxguard.execute-demo', status + reasons)
+    })
+    .catch((error) => {
+      const execution = makeVoxGuardBlockedExecution(
+        [CLIENT_EXECUTION_REASONS.REQUEST_FAILED],
+        'Execution request failed.'
+      )
+      renderSecurity(lastSecuritySnapshot, execution)
+      logEvent('up', 'voxguard.execute-demo', execution.status + ' ' + execution.reasonCodes.join(', '))
+      console.warn('VoxGuard execute-demo failed', { message: safeVoxGuardErrorMessage(error) })
+    })
+}
+
 function enqueueVoxGuard(work) {
   voxguardQueue = voxguardQueue.catch(() => {}).then(work)
   return voxguardQueue
+}
+
+function queuePendingToolResult(pending) {
+  if (!toolResultTracker.canQueue(pending.call_id)) {
+    logEvent('up', 'tool.result.duplicate', pending.call_id)
+    return false
+  }
+  toolResultTracker.markQueued(pending.call_id)
+  pendingToolResults.push(pending)
+  return true
+}
+
+function noteLatency(name) {
+  latencyTracker.mark(name)
+  renderLatencyDebug()
+}
+
+function renderLatencyDebug() {
+  const body = $('events-body')
+  let panel = $('latency-debug')
+  const { metrics } = latencyTracker.snapshot()
+  if (!Object.keys(metrics).length) {
+    panel?.remove()
+    return
+  }
+  if (!panel) {
+    panel = document.createElement('div')
+    panel.id = 'latency-debug'
+    panel.className = 'latency-panel'
+    body.prepend(panel)
+  }
+  panel.replaceChildren()
+  const title = document.createElement('div')
+  title.className = 'latency-title'
+  title.textContent = 'Last turn latency'
+  panel.append(title)
+  for (const [label, value] of Object.entries(metrics)) {
+    const row = document.createElement('div')
+    row.className = 'latency-row'
+    const key = document.createElement('span')
+    key.textContent = label
+    const val = document.createElement('span')
+    val.textContent = `${value}ms`
+    row.append(key, val)
+    panel.append(row)
+  }
 }
 
 function flushPendingToolResults() {
@@ -579,6 +810,7 @@ function flushPendingToolResults() {
         result: JSON.stringify(pending.result),
       })
     )
+    toolResultTracker.markSent(pending.call_id)
     logEvent('up', 'tool.result', pending.call_id)
   }
   pendingToolResults = []
@@ -597,33 +829,110 @@ function securityRow(label, value, cls) {
   return row
 }
 
-function renderSecurity(snapshot) {
+const SECURITY_BLOCKING_REASONS = new Set([
+  'SAFE_ACCOUNT_PATTERN',
+  'CREDENTIAL_SOLICITATION_CONTEXT',
+  'SOCIAL_ENGINEERING_CONTEXT',
+  'REMOTE_ACCESS_CONTEXT',
+  'MALFORMED_RISK_INPUT',
+  'UNSUPPORTED_ACTION',
+  'INVALID_AMOUNT',
+  'UNSUPPORTED_CURRENCY',
+])
+
+const ADDITIONAL_REQUIREMENT_REASONS = new Set([
+  'AMOUNT_REQUIRES_CONFIRMATION',
+  'BENEFICIARY_REQUIRES_CONFIRMATION',
+  'NEW_BENEFICIARY_REQUIRES_CONFIRMATION',
+  'CORRECTED_AMOUNT_REQUIRES_RECONFIRMATION',
+  'CORRECTED_BENEFICIARY_REQUIRES_RECONFIRMATION',
+  'MISSING_AMOUNT',
+  'MISSING_BENEFICIARY',
+  'MISSING_EVIDENCE',
+])
+
+function reasonText(codes, fallback = 'none') {
+  return codes?.length ? codes.join(', ') : fallback
+}
+
+function permitScopeText(permit) {
+  if (!permit?.scope) return 'none'
+  return `${permit.scope.amountText} -> ${permit.scope.beneficiaryName}`
+}
+
+function renderSecurity(snapshot, execution) {
   const body = $('security-body')
   body.replaceChildren()
-  if (!snapshot) {
+  if (snapshot) lastSecuritySnapshot = snapshot
+  const viewSnapshot = snapshot || lastSecuritySnapshot
+  const renderState = deriveVoxGuardSecurityRenderState(viewSnapshot, execution)
+  if (!viewSnapshot && !renderState.execution) {
     body.append(Object.assign(document.createElement('div'), { className: 'empty', textContent: 'No security state yet.' }))
     return
   }
 
+  snapshot = viewSnapshot || {}
   const decision = snapshot.decision?.decision || 'NO_DECISION'
   const proposal = snapshot.proposal
-  const reasons = snapshot.decision?.reasonCodes?.join(', ') || snapshot.notice?.code || 'none'
+  const reasonCodes = snapshot.decision?.reasonCodes || []
+  const reasons = reasonText(reasonCodes, snapshot.notice?.code || 'none')
+  const blockers = reasonCodes.filter((code) => SECURITY_BLOCKING_REASONS.has(code))
+  const requirements = reasonCodes.filter((code) => ADDITIONAL_REQUIREMENT_REASONS.has(code))
   const riskSignals = snapshot.risk?.signals?.join(', ') || 'none'
-  const gateway = snapshot.decision?.eligibleForFutureGateway ? 'eligible only; not executed' : 'not eligible'
+  const futureGateway = snapshot.decision?.eligibleForFutureGateway ? 'eligible only; not executed' : 'not eligible'
+  const permit = snapshot.permit || { status: 'NONE', ready: false }
+  const gateway = snapshot.gateway || { status: 'NOT_INVOKED', reasonCodes: [] }
+  const synthetic = snapshot.synthetic || { status: 'NONE', note: 'No synthetic transaction has run.', realMoneyMoved: false }
+  const session = snapshot.session || { active: false, reasonCodes: [] }
+  const voice = snapshot.voice || { status: session.active === false ? 'CLOSED' : 'ACTIVE', active: session.active !== false }
+  const conversation = snapshot.conversation || {}
+  const lastReply =
+    conversation.lastReplyStatus === 'INTERRUPTED'
+      ? 'INTERRUPTED BY USER'
+      : conversation.lastReplyStatus || 'NONE'
   const panel = document.createElement('div')
   panel.className = 'security-panel decision-' + decision.toLowerCase()
   panel.append(
+    securityRow('Voice', voice.status || (voice.active ? 'ACTIVE' : 'ENDED')),
+    securityRow('Session', session.active === false ? 'INACTIVE' : 'ACTIVE', session.active === false ? '' : 'strong'),
     securityRow('Status', snapshot.status, 'strong'),
     securityRow('Decision', decision),
-    securityRow('Future gateway', gateway),
+    securityRow('Future gateway', futureGateway),
     securityRow('Action', proposal?.actionType || 'none'),
     securityRow('Amount', proposal?.amountText || 'unresolved amount'),
     securityRow('Beneficiary', proposal?.beneficiaryText || 'unresolved beneficiary'),
     securityRow('Revision', proposal ? String(proposal.revision) : 'none'),
     securityRow('Risk signals', riskSignals),
+    securityRow('Security blockers', reasonText(blockers)),
+    securityRow('Requirements', reasonText(requirements)),
     securityRow('Reasons', reasons),
+    securityRow('Permit', permit.status || 'NONE', permit.ready ? 'strong' : ''),
+    securityRow('Permit scope', permitScopeText(permit)),
+    securityRow('Permit expires', permit.expiresAt || 'none'),
+    securityRow('Gateway', gateway.status || 'NOT_INVOKED'),
+    securityRow('Gateway reasons', reasonText(gateway.reasonCodes)),
+    securityRow('Synthetic', synthetic.status || 'NONE'),
+    securityRow('Real money moved', synthetic.realMoneyMoved ? 'YES' : 'NO'),
+    securityRow('Last reply', lastReply),
+    securityRow('Interruptions', String(conversation.interruptionCount || 0)),
     securityRow('Spoken', snapshot.spokenResponse || 'none')
   )
+  if (renderState.execution) {
+    panel.append(
+      securityRow('Execution', renderState.execution.status, renderState.execution.succeeded ? 'strong' : ''),
+      securityRow('Execution reason', reasonText(renderState.execution.reasonCodes)),
+      securityRow('Execution message', renderState.execution.message)
+    )
+  }
+  const action = document.createElement('div')
+  action.className = 'security-action'
+  const button = document.createElement('button')
+  button.id = 'execute-demo'
+  button.textContent = 'Execute Demo'
+  button.disabled = renderState.executeDisabled
+  button.onclick = executeVoxGuardDemo
+  action.append(button)
+  panel.append(action)
   body.append(panel)
 }
 
@@ -632,7 +941,7 @@ function renderSecurityError(error) {
   body.replaceChildren()
   const el = document.createElement('div')
   el.className = 'empty error-text'
-  el.textContent = error?.message || 'Local security check failed.'
+  el.textContent = safeVoxGuardErrorMessage(error, 'Local security check failed.')
   body.append(el)
 }
 
@@ -665,6 +974,7 @@ function dropPartial(who) {
 }
 
 function transcriptLine(who, text, cls) {
+  if (!shouldRenderTranscriptLine(who)) return null
   const line = document.createElement('div')
   line.className = 'line ' + who + (cls ? ' ' + cls : '')
   const label = document.createElement('span')
@@ -687,21 +997,24 @@ function scroll(el) {
 }
 
 function partial(who, text) {
+  if (!shouldRenderTranscriptLine(who)) return
   clearEmpty($('transcript'))
   partialText[who] = text
   if (partialEl[who]) {
     partialEl[who].querySelector('.said').textContent = text
   } else {
     partialEl[who] = transcriptLine(who, text, 'partial')
-    $('transcript').append(partialEl[who])
+    if (partialEl[who]) $('transcript').append(partialEl[who])
   }
   scroll($('transcript'))
 }
 
 function addLine(who, text) {
+  if (!shouldRenderTranscriptLine(who)) return
   clearEmpty($('transcript'))
   dropPartial(who)
-  $('transcript').append(transcriptLine(who, text))
+  const line = transcriptLine(who, redactClientSecretText(text))
+  if (line) $('transcript').append(line)
   scroll($('transcript'))
 }
 
@@ -758,7 +1071,7 @@ function logEvent(direction, type, detail) {
   const live = open.get(key)
   if (live) {
     live.count += 1
-    if (detail) live.detail = detail
+    if (detail) live.detail = safeDebugDetail(detail)
     paint(live)
     return
   }
@@ -769,7 +1082,7 @@ function logEvent(direction, type, detail) {
   }
   // Only follow the tail if the reader is there.
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40
-  const row = eventRow(direction, type, detail)
+  const row = eventRow(direction, type, safeDebugDetail(detail))
   log.append(row)
   while (log.children.length > 400) log.firstChild.remove()
   if (COALESCE.has(type)) open.set(key, { row, count: 1, detail, painted: 0 })
@@ -783,7 +1096,7 @@ const HTML = `<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>${AGENT.name}</title>
+<title>${DISPLAY_AGENT.name}</title>
 <style>
   /* Tokens taken from assemblyai.com. The three typefaces are licensed and
      not bundled here, so each falls back the same way the site's own stack
@@ -827,7 +1140,9 @@ const HTML = `<!DOCTYPE html>
            padding-bottom: 16px; border-bottom: 1px solid var(--border); }
   h1 { font-family: var(--font-display); font-size: 24px; font-weight: 400;
        letter-spacing: -1.2px; line-height: 1; color: var(--text-dark);
-       margin-right: auto; }
+       margin-right: 0; }
+  .brand { display: flex; align-items: baseline; gap: 10px; margin-right: auto; min-width: 0; }
+  .protected { color: var(--text-faint); white-space: nowrap; }
   .status { display: flex; align-items: center; gap: 8px; color: var(--text-muted); }
   .status::before { content: ""; width: 7px; height: 7px; border-radius: 50%;
                     background: currentColor; flex-shrink: 0; }
@@ -873,6 +1188,11 @@ const HTML = `<!DOCTYPE html>
   .line.tool .said { word-break: break-all; }
 
   #events-body { font-family: var(--font-mono); font-size: 12px; line-height: 1.8; }
+  .latency-panel { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+                   color: var(--text-muted); }
+  .latency-title { color: var(--text-dark); margin-bottom: 4px; }
+  .latency-row { display: flex; justify-content: space-between; gap: 12px; }
+  .latency-row span:last-child { color: var(--text-dark); }
   .event { display: flex; gap: 8px; align-items: baseline; white-space: nowrap; }
   .event .at { color: var(--text-faint); min-width: 44px; text-align: right;
                flex-shrink: 0; }
@@ -923,13 +1243,15 @@ const HTML = `<!DOCTYPE html>
     color: var(--green-500);
   }
   .decision-deny .security-row:first-child .security-value { color: var(--error); }
+  .security-action { display: flex; padding-top: 4px; }
+  .security-action button { width: 100%; margin-left: 0; }
   .error-text { color: var(--error); }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <h1>${AGENT.name}</h1>
+    <div class="brand"><h1>${DISPLAY_AGENT.name}</h1>${PROTECTION_LABEL ? `<span class="protected eyebrow">${PROTECTION_LABEL}</span>` : ''}</div>
     <span class="status idle" id="status"><span id="status-text">idle</span></span>
     <span class="meter"><span id="elapsed">0:00</span><span id="cost">$0.000</span></span>
   </header>
@@ -938,7 +1260,7 @@ const HTML = `<!DOCTYPE html>
     <section class="pane">
       <div class="pane-head"><span>Transcript</span></div>
       <div class="pane-body" id="transcript">
-        <div class="empty">Start the call and talk. Partial transcripts appear as they stream, and tool calls show up inline.</div>
+        <div class="empty">Start the call and talk. Partial transcripts appear as they stream.</div>
       </div>
       <div class="pane-foot">
         <select id="mic" aria-label="Microphone"><option value="">Default microphone</option></select>
@@ -967,7 +1289,7 @@ const HTML = `<!DOCTYPE html>
   </div>
 </main>
 <script>
-window.AGENT = ${JSON.stringify(AGENT).replace(/</g, '\\u003c')}
+window.AGENT = ${JSON.stringify(DISPLAY_AGENT).replace(/</g, '\\u003c')}
 window.VOXGUARD_ACTION_TOOL = ${JSON.stringify(VOXGUARD_LIVE_ENABLED ? VOXGUARD_ACTION_TOOL : null).replace(/</g, '\\u003c')}
 </script>
 <script src="/app.js"></script>
@@ -1030,33 +1352,22 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/app.js') {
     res.writeHead(200, { 'content-type': 'text/javascript' })
-    res.end('(' + clientApp.toString() + ')();')
+    res.end(browserClientStateSource() + '\n(' + clientApp.toString() + ')();')
     return
   }
   if (req.method === 'POST' && url.pathname.startsWith('/voxguard/')) {
     try {
       const body = await readJson(req)
-      if (url.pathname === '/voxguard/session/start') {
-        sendJson(res, 200, { snapshot: voxGuardSessions.start(body.sessionId) })
-        return
-      }
-      if (url.pathname === '/voxguard/session/end') {
-        voxGuardSessions.end(body.sessionId)
-        sendJson(res, 200, { ok: true })
-        return
-      }
-      if (url.pathname === '/voxguard/turn') {
-        sendJson(res, 200, { snapshot: voxGuardSessions.ingestTranscript(body.sessionId, body.event) })
-        return
-      }
-      if (url.pathname === '/voxguard/intent') {
-        sendJson(res, 200, voxGuardSessions.ingestIntent(body.sessionId, body.toolCall))
-        return
-      }
-      sendJson(res, 404, { error: 'not found' })
+      const handled = handleVoxGuardPost({
+        pathname: url.pathname,
+        body,
+        sessions: voxGuardSessions,
+        logger: console,
+      })
+      sendJson(res, handled.status, handled.body)
     } catch (error) {
       console.error(error.message)
-      sendJson(res, error.statusCode || 400, { error: error.message || 'bad request' })
+      sendJson(res, error.statusCode || 400, { error: 'local security request failed' })
     }
     return
   }

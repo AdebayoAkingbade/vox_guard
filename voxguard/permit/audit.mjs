@@ -1,6 +1,8 @@
 import { shortFingerprint } from '../firewall/evidence.mjs'
+import { redactSecretText } from '../shield/index.mjs'
 
 function redact(value) {
+  if (typeof value === 'string') return redactSecretText(value).redacted
   if (Array.isArray(value)) return value.map(redact)
   if (value && typeof value === 'object') {
     return Object.fromEntries(

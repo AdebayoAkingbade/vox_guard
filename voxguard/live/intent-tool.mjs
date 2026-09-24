@@ -14,7 +14,7 @@ export const VOXGUARD_ACTION_TOOL = Object.freeze({
         type: 'string',
         enum: ['TRANSFER_REQUEST', 'CORRECTION', 'CONFIRMATION', 'UNSUPPORTED', 'MALFORMED'],
         description:
-          'TRANSFER_REQUEST for a new transfer, CORRECTION for changed amount or beneficiary, CONFIRMATION for an answer to a pending VoxGuard confirmation, UNSUPPORTED for other financial actions.',
+          'TRANSFER_REQUEST for a new transfer, CORRECTION for changed amount or beneficiary, CONFIRMATION only for a finalized utterance that clearly confirms the pending VoxGuard challenge without correction or cancellation, UNSUPPORTED for other financial actions.',
       },
       actionType: {
         type: 'string',
@@ -36,7 +36,8 @@ export const VOXGUARD_ACTION_TOOL = Object.freeze({
       },
       confirmation: {
         type: 'boolean',
-        description: 'True only when the user explicitly confirms a pending VoxGuard transfer challenge.',
+        description:
+          'True only when the finalized user transcript explicitly confirms a pending VoxGuard transfer challenge. Do not set true from partial speech or from text like yes actually no.',
       },
       correctionField: {
         type: 'string',

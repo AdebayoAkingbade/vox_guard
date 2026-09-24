@@ -160,6 +160,43 @@ function textFromTurn(turn) {
   return typeof turn?.originalText === 'string' ? turn.originalText : ''
 }
 
+function nowIso(now) {
+  const value = now()
+  if (typeof value === 'string') return value
+  if (value instanceof Date) return value.toISOString()
+  return new Date(value).toISOString()
+}
+
+function eventTime(event, now) {
+  if (typeof event?.timestamp === 'string' && event.timestamp) return event.timestamp
+  return nowIso(now)
+}
+
+function initialConversationState() {
+  return {
+    assistantSpeaking: false,
+    activeReplyId: null,
+    lastReplyStatus: 'NONE',
+    lastReplyInterrupted: false,
+    interruptionCount: 0,
+    lastInterruptionAt: null,
+    lastEventType: null,
+    lastEventAt: null,
+  }
+}
+
+function publicConversation(conversation) {
+  return {
+    assistantSpeaking: conversation.assistantSpeaking,
+    lastReplyStatus: conversation.lastReplyStatus,
+    lastReplyInterrupted: conversation.lastReplyInterrupted,
+    interruptionCount: conversation.interruptionCount,
+    lastInterruptionAt: conversation.lastInterruptionAt,
+    lastEventType: conversation.lastEventType,
+    lastEventAt: conversation.lastEventAt,
+  }
+}
+
 export class VoxGuardLiveCoordinator {
   constructor({ sessionId = 'local-session', now = () => new Date().toISOString() } = {}) {
     this.sessionId = sessionId
@@ -175,10 +212,16 @@ export class VoxGuardLiveCoordinator {
     this.latestSpokenResponse = ''
     this.proposalCounter = 0
     this.lastHandledIntentTurnSequence = -1
+    this.conversation = initialConversationState()
+    this.processedFinalTranscriptIds = new Set()
+    this.toolCallResultCache = new Map()
   }
 
   ingestTranscriptEvent(event) {
     if (event?.type !== 'transcript.user') return this.snapshot()
+    const upstreamId = typeof event?.item_id === 'string' && event.item_id ? event.item_id : ''
+    if (upstreamId && this.processedFinalTranscriptIds.has(upstreamId)) return this.snapshot()
+    if (upstreamId) this.processedFinalTranscriptIds.add(upstreamId)
 
     const analysis = this.sentinel.ingestAssemblyAiFinalTranscript(event)
     this.turns = analysis.turns
@@ -193,7 +236,55 @@ export class VoxGuardLiveCoordinator {
     return this.snapshot()
   }
 
+  ingestConversationEvent(event) {
+    const type = typeof event?.type === 'string' ? event.type : ''
+    const at = eventTime(event, this.now)
+    const replyId = typeof event?.reply_id === 'string' ? event.reply_id : null
+
+    if (type === 'reply.started') {
+      this.conversation.assistantSpeaking = true
+      this.conversation.activeReplyId = replyId
+      this.conversation.lastReplyStatus = 'SPEAKING'
+      this.conversation.lastReplyInterrupted = false
+    } else if (type === 'input.speech.started') {
+      if (this.conversation.assistantSpeaking) {
+        this.conversation.assistantSpeaking = false
+        this.conversation.lastReplyStatus = 'INTERRUPTED'
+        this.conversation.lastReplyInterrupted = true
+        this.conversation.interruptionCount += 1
+        this.conversation.lastInterruptionAt = at
+      }
+    } else if (type === 'reply.done') {
+      const interrupted = event?.status === 'interrupted'
+      this.conversation.assistantSpeaking = false
+      if (interrupted) {
+        if (!this.conversation.lastReplyInterrupted) {
+          this.conversation.interruptionCount += 1
+          this.conversation.lastInterruptionAt = at
+        }
+        this.conversation.lastReplyStatus = 'INTERRUPTED'
+        this.conversation.lastReplyInterrupted = true
+      } else {
+        this.conversation.lastReplyStatus = 'COMPLETED'
+        this.conversation.lastReplyInterrupted = false
+      }
+      this.conversation.activeReplyId = null
+    }
+
+    this.conversation.lastEventType = type || null
+    this.conversation.lastEventAt = at
+    return this.snapshot()
+  }
+
   ingestIntentToolCall(toolCall) {
+    const callId = typeof toolCall?.call_id === 'string' && toolCall.call_id ? toolCall.call_id : ''
+    if (callId && this.toolCallResultCache.has(callId)) return this.toolCallResultCache.get(callId)
+    const result = this.ingestFreshIntentToolCall(toolCall)
+    if (callId) this.toolCallResultCache.set(callId, result)
+    return result
+  }
+
+  ingestFreshIntentToolCall(toolCall) {
     const args = sanitizeIntentArguments(toolCall?.arguments)
     const intentType = String(args.intentType || INTENT_TYPES.MALFORMED).trim().toUpperCase()
 
@@ -253,6 +344,15 @@ export class VoxGuardLiveCoordinator {
       risk: summarizeRisk(this.riskFindings),
       notice: this.latestNotice,
       spokenResponse: this.latestSpokenResponse,
+      conversation: publicConversation(this.conversation),
+    }
+  }
+
+  trustedExecutionContext() {
+    return {
+      proposal: this.currentProposal ? normalizeActionProposal(this.currentProposal) : null,
+      riskFindings: [...this.riskFindings],
+      decision: this.latestDecision,
     }
   }
 
@@ -268,15 +368,29 @@ export class VoxGuardLiveCoordinator {
     this.latestSpokenResponse = ''
     this.proposalCounter = 0
     this.lastHandledIntentTurnSequence = -1
+    this.conversation = initialConversationState()
+    this.processedFinalTranscriptIds.clear()
+    this.toolCallResultCache.clear()
   }
 
-  resultForToolCall({ suppressDecision = false } = {}) {
+  resultForToolCall({ suppressDecision = false, permitRefreshRequested = false } = {}) {
     const snapshot = this.snapshot()
     const decision = suppressDecision ? null : snapshot.decision
+    const responseId = `voxguard_response_${stableFingerprint({
+      sessionId: this.sessionId,
+      turnId: this.lastUserTurn?.turnId || null,
+      proposalId: snapshot.proposal?.id || null,
+      proposalRevision: snapshot.proposal?.revision || null,
+      decisionId: decision?.decisionId || null,
+      notice: snapshot.notice?.code || null,
+      spokenResponse: snapshot.spokenResponse,
+    }).slice(0, 16)}`
     return {
       snapshot,
+      permitRefreshRequested,
       toolResult: {
         type: 'VOXGUARD_SECURITY_DECISION',
+        responseId,
         status: snapshot.status,
         decision: decision?.decision || 'NO_DECISION',
         eligibleForFutureGateway: decision?.eligibleForFutureGateway === true,
@@ -289,7 +403,7 @@ export class VoxGuardLiveCoordinator {
   }
 
   handleConfirmation(args) {
-    if (!this.currentProposal || this.latestDecision?.decision !== POLICY_DECISIONS.CHALLENGE) {
+    if (!this.currentProposal) {
       this.latestNotice = { code: LIVE_REASON_CODES.NO_PENDING_CHALLENGE }
       this.latestSpokenResponse =
         'I need a specific pending transfer before that confirmation can matter. No money has been moved.'
@@ -309,6 +423,16 @@ export class VoxGuardLiveCoordinator {
       return this.resultForToolCall({ suppressDecision: true })
     }
 
+    if (
+      this.latestDecision?.decision !== POLICY_DECISIONS.CHALLENGE &&
+      this.latestDecision?.decision !== POLICY_DECISIONS.ALLOW
+    ) {
+      this.latestNotice = { code: LIVE_REASON_CODES.NO_PENDING_CHALLENGE }
+      this.latestSpokenResponse =
+        'I need a specific pending transfer before that confirmation can matter. No money has been moved.'
+      return this.resultForToolCall({ suppressDecision: true })
+    }
+
     let proposal = normalizeActionProposal(this.currentProposal)
     const confirmationEvidence = this.evidenceFromLastTurn(
       EVIDENCE_TYPES.CONFIRMATION,
@@ -322,7 +446,9 @@ export class VoxGuardLiveCoordinator {
     this.latestNotice = null
     this.evaluateCurrentProposal()
     this.markIntentTurnHandled()
-    return this.resultForToolCall()
+    return this.resultForToolCall({
+      permitRefreshRequested: this.latestDecision?.decision === POLICY_DECISIONS.ALLOW,
+    })
   }
 
   handleCorrection(args) {
@@ -494,7 +620,7 @@ export class VoxGuardLiveCoordinator {
 
   spokenResponseForDecision(proposal, decision) {
     if (decision.decision === POLICY_DECISIONS.ALLOW) {
-      return 'The request passed the safety checks for this demo. No money has been moved.'
+      return 'The transfer is authorized for this demo. Review it before execution. No money has been moved.'
     }
 
     if (decision.decision === POLICY_DECISIONS.DENY) {
