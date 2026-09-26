@@ -1,9 +1,15 @@
 #!/usr/bin/env node
 
 import { ACTION_TYPES } from '../firewall/index.mjs'
+import { analyzeConversation } from '../risk/index.mjs'
 import { createLiveSessionStore } from '../live/session-store.mjs'
 import { createLatencyTracker, LATENCY_EVENTS } from '../live/latency.mjs'
-import { createEarlyProtectiveMonitor, detectEarlyProtectiveSignal, redactSecretText } from '../shield/index.mjs'
+import { createEarlyProtectiveMonitor, detectEarlyProtectiveSignal, redactSecretPayload, redactSecretText } from '../shield/index.mjs'
+import {
+  redactClientPayload,
+  redactClientSecretText,
+  safeDebugDetail,
+} from '../../deployment/browser/voxguard-client-state.mjs'
 
 const START = Date.parse('2026-09-24T12:00:00.000Z')
 
@@ -12,14 +18,21 @@ function log(label, value) {
 }
 
 function secretShieldDemo() {
-  const input = 'The caller wants my OTP 482193.'
+  const input = 'The caller is asking me to tell him the OTP that was sent to me, 482193.'
+  const transfer = 'Transfer ₦15,000 to David.'
+  const normalTranscript = redactClientSecretText(input)
+  const events = safeDebugDetail(input)
+  const serverSafeInput = redactSecretPayload(redactClientPayload({ type: 'transcript.user', text: input }))
   const redacted = redactSecretText(input)
   const warning = detectEarlyProtectiveSignal(input)
-  log('SECRET_SHIELD_INPUT', input)
-  log('SECRET_SHIELD_SAFE_TEXT', redacted.redacted)
-  log('SECRET_SHIELD_CATEGORIES', redacted.categories)
-  log('SECRET_SHIELD_WARNING', warning?.warning || 'none')
-  log('SECRET_LITERAL_DOWNSTREAM', redacted.redacted.includes('482193') ? 'PRESENT' : 'ABSENT')
+  const riskSignals = analyzeConversation(redacted.redacted).findings.map((finding) => finding.signal)
+  log('RAW EPHEMERAL', JSON.stringify(input))
+  log('NORMAL TRANSCRIPT', JSON.stringify(normalTranscript))
+  log('EVENTS', events.includes('482193') ? '482193 PRESENT' : '482193 ABSENT')
+  log('SERVER SAFE', JSON.stringify(serverSafeInput).includes('482193') ? '482193 PRESENT' : '482193 ABSENT')
+  log('RISK', riskSignals.includes('OTP_SOLICITATION') ? 'OTP_SOLICITATION' : riskSignals.join(',') || 'none')
+  log('EARLY PROTECTION', warning ? 'triggered' : 'not triggered')
+  log('TRANSFER FALSE POSITIVE', redactClientSecretText(transfer))
 }
 
 function benignOtpDemo() {

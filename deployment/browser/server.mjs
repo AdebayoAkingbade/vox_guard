@@ -1068,10 +1068,11 @@ function logEvent(direction, type, detail) {
   const log = $('events-body')
   clearEmpty(log)
   const key = direction + ' ' + type
+  const safeDetail = safeDebugDetail(detail)
   const live = open.get(key)
   if (live) {
     live.count += 1
-    if (detail) live.detail = safeDebugDetail(detail)
+    if (safeDetail) live.detail = safeDetail
     paint(live)
     return
   }
@@ -1082,10 +1083,10 @@ function logEvent(direction, type, detail) {
   }
   // Only follow the tail if the reader is there.
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40
-  const row = eventRow(direction, type, safeDebugDetail(detail))
+  const row = eventRow(direction, type, safeDetail)
   log.append(row)
   while (log.children.length > 400) log.firstChild.remove()
-  if (COALESCE.has(type)) open.set(key, { row, count: 1, detail, painted: 0 })
+  if (COALESCE.has(type)) open.set(key, { row, count: 1, detail: safeDetail, painted: 0 })
   if (atBottom) scroll(log)
 }
 }

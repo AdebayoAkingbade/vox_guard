@@ -234,12 +234,96 @@ export function createToolResultTracker() {
 
 export function redactClientSecretText(value) {
   let text = String(value ?? '')
+  const separator = String.raw`(?:\s+(?:that was sent is|that came is|is|was)\s*[:=,]?\s*|\s*[:=,]\s*|\s+)`
+  // Keep contextual scans bounded so natural secret phrasing is caught without sweeping later transaction details.
+  const contextWindowChars = 80
+  const numericSecret = /\b[0-9][0-9\s-]{1,11}[0-9]\b/g
+  const recoverySecret = /\b[A-Z0-9][A-Z0-9-]{4,31}[A-Z0-9]\b/gi
+  const currencyAfter = /^\s*(?:naira|ngn|usd|dollars?|eur|euro|gbp|pounds?)\b/i
+  const amountBefore = /\b(?:transfer|amount|balance|reference|transaction|reward|points?|year|account)\b[^.!?\n]{0,35}$/i
+  const association = /(?:^\s*(?:[:=,]\s*)?$|\b(?:is|was|sent|received|got|texted|came|arrived|from|to me|just)\b|[:=,])/i
+  const credentialLabels = [
+    {
+      pattern:
+        /\b(?:otp|one[-\s]?time (?:password|passcode)|verification code|security code|login code|2fa code|two[-\s]?factor code|code\s+(?:i|we)\s+(?:received|got)|code\s+(?:they|the bank|bank|caller)\s+(?:sent|texted)|code\s+from\s+(?:the\s+)?bank)\b/gi,
+    },
+    { pattern: /\b(?:pin|atm pin|personal identification number)\b/gi },
+    { pattern: /\b(?:password|passcode|login password|online banking password)\b/gi },
+    {
+      pattern:
+        /\b(?:cvv|cvc|card security code|security code on (?:the )?card|three digits? on (?:the )?back|3 digits? on (?:the )?back)\b/gi,
+    },
+    { pattern: /\b(?:recovery code|backup code|2fa recovery code)\b/gi, literalPattern: recoverySecret },
+  ]
+  const clearlyAmountOrReference = (source, start, end) => {
+    const before = source.slice(Math.max(0, start - 48), start)
+    const after = source.slice(end, end + 18)
+    const previous = source[start - 1] || ''
+    const next = source[end] || ''
+    const previousCommaContinuesNumber = previous === ',' && /\d/.test(source[start - 2] || '')
+    const nextCommaContinuesNumber = next === ',' && /\d/.test(source[end + 1] || '')
+    return (
+      /\d/.test(previous) ||
+      /\d/.test(next) ||
+      previousCommaContinuesNumber ||
+      nextCommaContinuesNumber ||
+      /[₦$€£]\s*$/.test(before) ||
+      currencyAfter.test(after) ||
+      amountBefore.test(before)
+    )
+  }
+  const collectContextualRedactions = (source) => {
+    const redactions = []
+    for (const definition of credentialLabels) {
+      const labelPattern = definition.pattern
+      labelPattern.lastIndex = 0
+      let label
+      while ((label = labelPattern.exec(source)) !== null) {
+        const windowStart = label.index + label[0].length
+        const windowText = source.slice(windowStart, windowStart + contextWindowChars)
+        const literalPattern = definition.literalPattern || numericSecret
+        literalPattern.lastIndex = 0
+        let literal
+        while ((literal = literalPattern.exec(windowText)) !== null) {
+          const start = windowStart + literal.index
+          const end = start + literal[0].length
+          if (!association.test(windowText.slice(0, literal.index))) continue
+          if (clearlyAmountOrReference(source, start, end)) continue
+          redactions.push({ start, end })
+          break
+        }
+      }
+    }
+    return redactions.sort((a, b) => a.start - b.start)
+  }
+  const contextualRedactions = collectContextualRedactions(text)
+  let output = ''
+  let cursor = 0
+  for (const redaction of contextualRedactions) {
+    if (redaction.start < cursor) continue
+    output += text.slice(cursor, redaction.start) + CLIENT_SECRET_REDACTION
+    cursor = redaction.end
+  }
+  text = output + text.slice(cursor)
   text = text.replace(
-    /\b((?:otp|one[-\s]?time (?:password|passcode)|verification code|security code|login code|2fa code|pin|atm pin|cvv|cvc|card security code|recovery code)\s*(?:is|:|=|was)?\s*)([A-Z0-9][A-Z0-9\s-]{2,31}[A-Z0-9])\b/gi,
+    new RegExp(
+      String.raw`\b((?:otp|one[-\s]?time (?:password|passcode)|verification code|security code|login code|2fa code|two[-\s]?factor code|pin|atm pin|cvv|cvc|card security code)${separator})([0-9][0-9\s-]{1,11}[0-9])\b`,
+      'gi'
+    ),
     `$1${CLIENT_SECRET_REDACTION}`
   )
   text = text.replace(
-    /\b((?:password|passcode|login password|online banking password)\s*(?:is|:|=|was)?\s*)(["']?)([^\s"'.!,?;:]{4,64})\2/gi,
+    new RegExp(
+      String.raw`\b((?:recovery code|backup code|2fa recovery code)${separator})([A-Z0-9][A-Z0-9-]{4,31}[A-Z0-9])\b`,
+      'gi'
+    ),
+    `$1${CLIENT_SECRET_REDACTION}`
+  )
+  text = text.replace(
+    new RegExp(
+      String.raw`\b((?:password|passcode|login password|online banking password)${separator})(["']?)([^\s"'.!,?;:]{4,64})\2`,
+      'gi'
+    ),
     `$1$2${CLIENT_SECRET_REDACTION}$2`
   )
   text = text.replace(/\b(?:\d[ -]?){13,19}\b/g, CLIENT_SECRET_REDACTION)
@@ -323,8 +407,8 @@ export function detectClientEarlyProtectiveSignal(text) {
   if (benign) return null
 
   const askedForSecret =
-    /\b(asked|asking|asks|request|requested|wants|wanted|needs|needed|told|tell|says|said)\b.{0,90}\b(otp|pin|password|passcode|cvv|cvc|verification code|security code|2fa code)\b/.test(normalized) ||
-    /\b(tell|read|say|share|give|send|provide|dictate|repeat|reveal)\b.{0,70}\b(otp|pin|password|passcode|cvv|cvc|verification code|security code|2fa code)\b/.test(normalized)
+    /\b(asked|asking|asks|request|requested|wants|wanted|needs|needed|told|tell|says|said)\b.{0,90}\b(otp|pin|password|passcode|cvv|cvc|verification code|security code|2fa code|recovery code)\b/.test(normalized) ||
+    /\b(tell|read|say|share|give|send|provide|dictate|repeat|reveal)\b.{0,70}\b(otp|pin|password|passcode|cvv|cvc|verification code|security code|2fa code|recovery code)\b/.test(normalized)
   if (askedForSecret) {
     return {
       signal: 'SECRET_SOLICITATION',
@@ -344,7 +428,7 @@ export function detectClientEarlyProtectiveSignal(text) {
     }
   }
 
-  const disclosure = /\b(my|the)\b.{0,25}\b(otp|pin|password|passcode|cvv|cvc|verification code|security code|2fa code)\b.{0,20}\b(is|was|:|=)\b/.test(normalized)
+  const disclosure = /\b(my|the)\b.{0,25}\b(otp|pin|password|passcode|cvv|cvc|verification code|security code|2fa code|recovery code)\b.{0,20}\b(is|was|:|=)\b/.test(normalized)
   if (disclosure && redactClientSecretText(raw) !== raw) {
     return {
       signal: 'SECRET_DISCLOSURE',

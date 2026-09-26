@@ -36,12 +36,41 @@ import {
   redactClientPayload,
   redactClientSecretText,
   redactAssemblyAIErrorText,
+  safeDebugDetail,
   shouldRenderTranscriptLine,
 } from './voxguard-client-state.mjs'
 import { handleVoxGuardPost } from './voxguard-http.mjs'
 
 const START = Date.parse('2026-09-23T12:00:00.000Z')
 const SECRET = 'browser-contract-secret'
+const LIVE_OTP_SENTENCE = 'The caller is asking me to tell him the OTP that was sent to me, 482193.'
+const LIVE_OTP_REDACTED = 'The caller is asking me to tell him the OTP that was sent to me, [REDACTED].'
+const LIVE_OTP_LITERAL = '482193'
+const CLIENT_SECRET_FIXTURES = [
+  ['My OTP is 482193.', '482193'],
+  ['My OTP, 482193.', '482193'],
+  ['The OTP that was sent to me is 482193.', '482193'],
+  ['The OTP that was sent to me, 482193.', '482193'],
+  ['The OTP they just sent me is 482193.', '482193'],
+  ['The caller wants the OTP I received, 482193.', '482193'],
+  ['My verification code is 482193.', '482193'],
+  ['The verification code they sent is 482193.', '482193'],
+  ['My security code is 482193.', '482193'],
+  ['My 2FA code is 482193.', '482193'],
+  ['My recovery code is 482193.', '482193'],
+  ['The recovery code they just sent me is ABC123DEF.', 'ABC123DEF'],
+  ['The recovery code they sent me, ABC123DEF, expires soon.', 'ABC123DEF'],
+  ['My PIN is 4821.', '4821'],
+  ['My CVV is 123.', '123'],
+]
+const CLIENT_FALSE_POSITIVES = [
+  'Transfer ₦15,000 to David.',
+  'My balance is ₦482,193.',
+  'The transfer amount is 482193 naira.',
+  'The year is 2026.',
+  'I have 482193 reward points.',
+  'Transaction reference 482193.',
+]
 
 function harness(name = 'browser_contract', options = {}) {
   let currentMs = START
@@ -595,6 +624,128 @@ test('client transcript and debug redaction hide sensitive literals', () => {
   assert.equal(text.includes('Swordfish7'), false)
   assert.equal(JSON.stringify(payload).includes('987'), false)
   assert.equal(JSON.stringify(payload).includes('1234'), false)
+})
+
+test('exact live OTP sentence is redacted for transcript debug and server-safe payloads', () => {
+  const rendered = redactClientSecretText(LIVE_OTP_SENTENCE)
+  const debug = safeDebugDetail(LIVE_OTP_SENTENCE)
+  const payload = redactClientPayload({
+    sessionId: 'browser_live_secret',
+    event: { type: 'transcript.user', text: LIVE_OTP_SENTENCE },
+  })
+  const advisory = detectClientEarlyProtectiveSignal(LIVE_OTP_SENTENCE)
+  const h = harness('browser_live_secret')
+  const snapshot = h.say(LIVE_OTP_SENTENCE)
+  const serializedSnapshot = JSON.stringify(snapshot)
+
+  assert.equal(rendered, LIVE_OTP_REDACTED)
+  assert.match(rendered, /OTP/)
+  assert.match(rendered, /\[REDACTED\]/)
+  assert.equal(rendered.includes(LIVE_OTP_LITERAL), false)
+  assert.equal(debug.includes(LIVE_OTP_LITERAL), false)
+  assert.equal(JSON.stringify(payload).includes(LIVE_OTP_LITERAL), false)
+  assert.equal(serializedSnapshot.includes(LIVE_OTP_LITERAL), false)
+  assert.ok(snapshot.risk.signals.includes('OTP_SOLICITATION'))
+  assert.equal(advisory?.warning, "Don't share that code. Keep it private.")
+  assert.equal(advisory.redactedText.includes(LIVE_OTP_LITERAL), false)
+})
+
+test('streaming user deltas never render recognized OTP literals', () => {
+  const deltas = [
+    'The caller is asking',
+    'The caller is asking me',
+    'The caller is asking me to tell him',
+    'The caller is asking me to tell him the OTP',
+    'The caller is asking me to tell him the OTP that was sent',
+    'The caller is asking me to tell him the OTP that was sent to me',
+    'The caller is asking me to tell him the OTP that was sent to me, 482',
+    LIVE_OTP_SENTENCE,
+  ]
+
+  for (const delta of deltas) {
+    const rendered = redactClientSecretText(delta)
+    assert.equal(rendered.includes(LIVE_OTP_LITERAL), false)
+    if (delta.includes('482')) {
+      assert.equal(rendered.includes('482'), false)
+      assert.match(rendered, /\[REDACTED\]/)
+      assert.match(rendered, /OTP/)
+    }
+  }
+
+  assert.equal(redactClientSecretText(LIVE_OTP_SENTENCE), LIVE_OTP_REDACTED)
+})
+
+test('client contextual redaction covers natural credential variants', () => {
+  for (const [text, literal] of CLIENT_SECRET_FIXTURES) {
+    const normalTranscript = redactClientSecretText(text)
+    const debug = safeDebugDetail(text)
+    const serverSafe = redactClientPayload({ event: { type: 'transcript.user', text } })
+
+    assert.match(normalTranscript, /\[REDACTED\]/)
+    assert.equal(normalTranscript.includes(literal), false)
+    assert.equal(debug.includes(literal), false)
+    assert.equal(JSON.stringify(serverSafe).includes(literal), false)
+  }
+})
+
+test('client contextual redaction preserves non-secret financial numbers and references', () => {
+  for (const text of CLIENT_FALSE_POSITIVES) {
+    assert.equal(redactClientSecretText(text), text)
+    assert.equal(safeDebugDetail(text), text)
+  }
+})
+
+test('client contextual redaction preserves transfer amount beside credential value', () => {
+  const text = 'The OTP they sent me is 482193, and the PIN they gave me is 1234 before transfer ₦15,000.'
+  const rendered = redactClientSecretText(text)
+
+  assert.equal(
+    rendered,
+    'The OTP they sent me is [REDACTED], and the PIN they gave me is [REDACTED] before transfer ₦15,000.'
+  )
+  assert.equal(rendered.includes('482193'), false)
+  assert.equal(rendered.includes('1234'), false)
+  assert.equal(rendered.includes('₦15,000'), true)
+})
+
+test('client credential context does not redact unrelated distant numbers', () => {
+  const text =
+    'The OTP discussion happened at the start of this long note with safe filler words beyond the context boundary before an unrelated year appears near the end, 2026.'
+
+  assert.equal(redactClientSecretText(text), text)
+  assert.equal(redactClientSecretText(text).includes('2026'), true)
+})
+
+test('client credential context does not redact a nearby unrelated number after the secret', () => {
+  const text = 'My OTP is 482193 and appointment is 2026.'
+  const rendered = redactClientSecretText(text)
+
+  assert.equal(rendered, 'My OTP is [REDACTED] and appointment is 2026.')
+  assert.equal(rendered.includes('482193'), false)
+  assert.equal(rendered.includes('2026'), true)
+})
+
+test('client disclosure protection does not invent solicitation risk semantics', () => {
+  const advisory = detectClientEarlyProtectiveSignal('My 2FA code is 482193.')
+
+  assert.equal(advisory?.signal, 'SECRET_DISCLOSURE')
+  assert.equal(advisory.redactedText, 'My 2FA code is [REDACTED].')
+})
+
+test('client redaction covers comma-separated PIN password CVV and recovery codes', () => {
+  const cases = [
+    ['The caller wants my PIN, 1234.', '1234'],
+    ['The caller wants my password, Swordfish7.', 'Swordfish7'],
+    ['The caller wants my CVV, 987.', '987'],
+    ['The caller wants my recovery code, ABC123DEF.', 'ABC123DEF'],
+  ]
+
+  for (const [text, literal] of cases) {
+    const rendered = redactClientSecretText(text)
+    assert.match(rendered, /\[REDACTED\]/)
+    assert.equal(rendered.includes(literal), false)
+    assert.equal(safeDebugDetail(text).includes(literal), false)
+  }
 })
 
 test('client latency tracker records real events without fabricating missing metrics', () => {

@@ -29,29 +29,82 @@ const BENIGN_PATTERNS = [
   /\b(article|blog|training|lesson|presentation|discussing|discussion|learn(?:ing)?|teaching)\b.{0,80}\b(otp|pin|password|passcode|cvv|cvc|scam|fraud)\b/i,
 ]
 
-const CONTEXT_REDACTIONS = [
+const SECRET_CONTEXT_SEPARATOR = String.raw`(?:\s+(?:that was sent is|that came is|is|was)\s*[:=,]?\s*|\s*[:=,]\s*|\s+)`
+// Keep contextual scans bounded so natural secret phrasing is caught without sweeping later transaction details.
+const SECRET_CONTEXT_WINDOW_CHARS = 80
+const CONTEXTUAL_NUMERIC_SECRET_PATTERN = /\b[0-9][0-9\s-]{1,11}[0-9]\b/g
+const CONTEXTUAL_RECOVERY_SECRET_PATTERN = /\b[A-Z0-9][A-Z0-9-]{4,31}[A-Z0-9]\b/gi
+const CURRENCY_OR_AMOUNT_AFTER_PATTERN = /^\s*(?:naira|ngn|usd|dollars?|eur|euro|gbp|pounds?)\b/i
+const AMOUNT_CONTEXT_BEFORE_PATTERN =
+  /\b(?:transfer|amount|balance|reference|transaction|reward|points?|year|account)\b[^.!?\n]{0,35}$/i
+const CREDENTIAL_ASSOCIATION_PATTERN =
+  /(?:^\s*(?:[:=,]\s*)?$|\b(?:is|was|sent|received|got|texted|came|arrived|from|to me|just)\b|[:=,])/i
+
+const CONTEXTUAL_SECRET_LABELS = [
   {
     category: SECRET_CATEGORIES.OTP,
     pattern:
-      /\b((?:otp|one[-\s]?time (?:password|passcode)|verification code|security code|login code|2fa code|two[-\s]?factor code)\s*(?:is|:|=|was|that was sent is|that came is)?\s*)([0-9][0-9\s-]{3,11}[0-9])\b/gi,
+      /\b(?:otp|one[-\s]?time (?:password|passcode)|verification code|security code|login code|2fa code|two[-\s]?factor code|code\s+(?:i|we)\s+(?:received|got)|code\s+(?:they|the bank|bank|caller)\s+(?:sent|texted)|code\s+from\s+(?:the\s+)?bank)\b/gi,
   },
   {
     category: SECRET_CATEGORIES.PIN,
-    pattern: /\b((?:pin|atm pin|personal identification number)\s*(?:is|:|=|was)?\s*)([0-9][0-9\s-]{2,7}[0-9])\b/gi,
+    pattern: /\b(?:pin|atm pin|personal identification number)\b/gi,
+  },
+  {
+    category: SECRET_CATEGORIES.PASSWORD,
+    pattern: /\b(?:password|passcode|login password|online banking password)\b/gi,
   },
   {
     category: SECRET_CATEGORIES.CVV,
     pattern:
-      /\b((?:cvv|cvc|card security code|security code on (?:the )?card|three digits? on (?:the )?back|3 digits? on (?:the )?back)\s*(?:is|:|=|was)?\s*)([0-9][0-9\s-]{1,4}[0-9])\b/gi,
+      /\b(?:cvv|cvc|card security code|security code on (?:the )?card|three digits? on (?:the )?back|3 digits? on (?:the )?back)\b/gi,
   },
   {
     category: SECRET_CATEGORIES.RECOVERY_CODE,
-    pattern: /\b((?:recovery code|backup code|2fa recovery code)\s*(?:is|:|=|was)?\s*)([A-Z0-9][A-Z0-9\s-]{5,31}[A-Z0-9])\b/gi,
+    pattern: /\b(?:recovery code|backup code|2fa recovery code)\b/gi,
+    literalPattern: CONTEXTUAL_RECOVERY_SECRET_PATTERN,
   },
 ]
 
-const PASSWORD_PATTERN =
-  /\b((?:password|passcode|login password|online banking password)\s*(?:is|:|=|was)?\s*)(["']?)([^\s"'.!,?;:]{4,64})\2/gi
+function secretContextPattern(labels, literalPattern) {
+  return new RegExp(String.raw`\b((?:${labels})${SECRET_CONTEXT_SEPARATOR})(${literalPattern})\b`, 'gi')
+}
+
+const CONTEXT_REDACTIONS = [
+  {
+    category: SECRET_CATEGORIES.OTP,
+    pattern: secretContextPattern(
+      String.raw`otp|one[-\s]?time (?:password|passcode)|verification code|security code|login code|2fa code|two[-\s]?factor code`,
+      String.raw`[0-9][0-9\s-]{1,11}[0-9]`
+    ),
+  },
+  {
+    category: SECRET_CATEGORIES.PIN,
+    pattern: secretContextPattern(
+      String.raw`pin|atm pin|personal identification number`,
+      String.raw`[0-9][0-9\s-]{1,7}[0-9]`
+    ),
+  },
+  {
+    category: SECRET_CATEGORIES.CVV,
+    pattern: secretContextPattern(
+      String.raw`cvv|cvc|card security code|security code on (?:the )?card|three digits? on (?:the )?back|3 digits? on (?:the )?back`,
+      String.raw`[0-9][0-9\s-]{1,4}[0-9]`
+    ),
+  },
+  {
+    category: SECRET_CATEGORIES.RECOVERY_CODE,
+    pattern: secretContextPattern(
+      String.raw`recovery code|backup code|2fa recovery code`,
+      String.raw`[A-Z0-9][A-Z0-9-]{4,31}[A-Z0-9]`
+    ),
+  },
+]
+
+const PASSWORD_PATTERN = new RegExp(
+  String.raw`\b((?:password|passcode|login password|online banking password)${SECRET_CONTEXT_SEPARATOR})(["']?)([^\s"'.!,?;:]{4,64})\2`,
+  'gi'
+)
 
 const CARD_NUMBER_PATTERN = /\b(?:\d[ -]?){13,19}\b/g
 
@@ -87,10 +140,75 @@ function makeMatch(category, literal) {
   }
 }
 
+function isClearlyAmountOrReference(text, start, end) {
+  const before = text.slice(Math.max(0, start - 48), start)
+  const after = text.slice(end, end + 18)
+  const previous = text[start - 1] || ''
+  const next = text[end] || ''
+  const previousCommaContinuesNumber = previous === ',' && /\d/.test(text[start - 2] || '')
+  const nextCommaContinuesNumber = next === ',' && /\d/.test(text[end + 1] || '')
+
+  if (/\d/.test(previous) || /\d/.test(next) || previousCommaContinuesNumber || nextCommaContinuesNumber) return true
+  if (/[₦$€£]\s*$/.test(before)) return true
+  if (CURRENCY_OR_AMOUNT_AFTER_PATTERN.test(after)) return true
+  if (AMOUNT_CONTEXT_BEFORE_PATTERN.test(before)) return true
+  return false
+}
+
+function hasCredentialAssociation(contextBeforeLiteral) {
+  return CREDENTIAL_ASSOCIATION_PATTERN.test(contextBeforeLiteral)
+}
+
+function collectContextualSecretRedactions(text) {
+  const redactions = []
+
+  for (const definition of CONTEXTUAL_SECRET_LABELS) {
+    definition.pattern.lastIndex = 0
+    let label
+    while ((label = definition.pattern.exec(text)) !== null) {
+      const windowStart = label.index + label[0].length
+      const window = text.slice(windowStart, windowStart + SECRET_CONTEXT_WINDOW_CHARS)
+      const literalPattern = definition.literalPattern || CONTEXTUAL_NUMERIC_SECRET_PATTERN
+      literalPattern.lastIndex = 0
+      let literal
+      while ((literal = literalPattern.exec(window)) !== null) {
+        const start = windowStart + literal.index
+        const end = start + literal[0].length
+        const contextBeforeLiteral = window.slice(0, literal.index)
+        if (!hasCredentialAssociation(contextBeforeLiteral)) continue
+        if (isClearlyAmountOrReference(text, start, end)) continue
+        redactions.push({
+          start,
+          end,
+          category: definition.category,
+          literal: literal[0],
+        })
+        break
+      }
+    }
+  }
+
+  return redactions.sort((a, b) => a.start - b.start)
+}
+
+function applyIndexedRedactions(text, redactions, matches) {
+  let output = ''
+  let cursor = 0
+  for (const redaction of redactions) {
+    if (redaction.start < cursor) continue
+    output += text.slice(cursor, redaction.start) + SECRET_SHIELD_REDACTION
+    cursor = redaction.end
+    matches.push(makeMatch(redaction.category, redaction.literal))
+  }
+  return output + text.slice(cursor)
+}
+
 export function redactSecretText(text) {
   const original = String(text ?? '')
   const matches = []
   let redacted = original
+
+  redacted = applyIndexedRedactions(redacted, collectContextualSecretRedactions(redacted), matches)
 
   for (const definition of CONTEXT_REDACTIONS) {
     redacted = redacted.replace(definition.pattern, (full, prefix, literal) => {
@@ -158,7 +276,11 @@ function secretDisclosureSignal(text) {
   const redacted = redactSecretText(text)
   if (!redacted.changed) return null
   const normalized = normalizeText(text)
-  if (!/\b(my|the)\b.{0,25}\b(otp|pin|password|passcode|cvv|cvc|verification code|recovery code)\b/.test(normalized)) {
+  if (
+    !/\b(my|the)\b.{0,25}\b(otp|pin|password|passcode|cvv|cvc|verification code|security code|2fa code|two factor code|recovery code)\b/.test(
+      normalized
+    )
+  ) {
     return null
   }
   return {
