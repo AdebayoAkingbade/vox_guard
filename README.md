@@ -133,10 +133,6 @@ The local intent API is not production-hardened and must not be publicly deploye
 - More comprehensive redaction and privacy controls
 - Provider-independent AI model adapters
 
-## License
-
-MIT License, subject to verification of source-code ownership and third-party license obligations.
-
 ## Disclaimer
 
 VoxGuard is an independent prototype for demonstrating secure AI system design. It is not affiliated with, endorsed by, or connected to any bank, and it does not execute real financial transactions.
