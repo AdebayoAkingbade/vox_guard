@@ -1,57 +1,66 @@
-# Browser
+# Browser application
 
-Serves a page with a call button. Useful for iterating on an agent before putting it on a phone number.
+**AMD inference: NOT CONNECTED. Live AMD work is paused.** No valid API key is
+available because registration is blocked. This release's primary verified demo
+is the offline deterministic capability/firewall/gateway flow, not live inference.
 
-## 1. Publish an agent
+## Verified local text-only failure demonstration
 
-```sh
-AGENT=http-tools npm run publish
-```
-
-## 2. Run it
+Use the same browser application without initializing an AssemblyAI agent:
 
 ```sh
-npm start
+env -u RADEON_API_KEY -u AMD_BASE_URL -u AMD_MODEL npm run start:amd
 ```
 
-Open http://localhost:3000 and start the call.
+Open the printed localhost URL. The UI shows `NOT_CONFIGURED`; describe this as
+**AMD inference: NOT CONNECTED**. Extracting the supplied synthetic text returns
+`AMD_NOT_CONFIGURED` and `DENY`, keeps confirmation disabled and issues no permit
+or banking call. No provider request is made with configuration absent.
 
-## 3. Iterate
+This mode binds loopback, skips environment-file loading and disables the voice,
+agent-token and live session/execution endpoints. The preserved successful AMD
+response path has explicit mocked tests only. No fake success mode was added.
 
-Edit the file in [agents/](../../agents/), run `npm run publish`, and start another call. When the agent behaves the way you want, see [deployment/telephony](../telephony/).
+See the [verified demo guide](../../docs/DEMO.md),
+[architecture](../../docs/ARCHITECTURE.md) and
+[AMD status](../../voxguard/amd/README.md).
 
----
+## Existing voice mode — preserved, not live-verified for this release
 
-## What it does
+Normal `npm start` retains the original server behavior. It loads environment
+configuration, requires AssemblyAI credentials and can create/update an agent
+when no stored ID is available. The current `voice-agent-browser` IDE launcher
+and Render blueprint select that command. They are not offline-demo launchers.
+Do not start, publish or deploy those paths automatically.
 
-Publishes `agents/<AGENT>.jsonc` on startup if it has no id yet, so a fresh clone works with only an API key.
+Code inspection identifies the following existing behavior; current external
+voice/telephony operation was not verified during release preparation:
 
-`GET /token` proxies AssemblyAI's token endpoint using your key and returns a 60 second session token. The key is never sent to the page.
+- `GET /token` mints a short-lived AssemblyAI session token on the backend.
+- `GET /agent` returns a filtered stored-agent view. Tool-header values and LLM
+  keys are removed; the system prompt remains visible.
+- The browser transports microphone audio/transcripts and runtime tool events.
+  Its side pane has Events, Security and Agent tabs.
+- Local VoxGuard session routes connect the coordinator to the existing permit
+  and synthetic-execution path. Explicit Execute Demo is separate from policy
+  `ALLOW`. The AMD text-review state is isolated from that live session store.
 
-The page streams the microphone as 24 kHz PCM16 over `wss://agents.assemblyai.com/v1/ws`, plays the reply back, and discards queued audio when you interrupt. Capture and playback each run in their own AudioContext with a resampling worklet, so a browser that refuses to open a context at 24 kHz still sounds right.
+This is not a public authenticated banking service. Do not expose credentialed
+voice/session routes as part of the offline public demonstration.
 
-The side pane has two tabs. Events lists every websocket frame in both directions, with audio runs collapsed into counts. Agent shows the published agent as the API stored it, read only, served by `GET /agent`. Tool header values and LLM keys are stripped from that response, but the system prompt is in it, so on a public deployment anyone opening the page can read it.
+## Files and checks
 
-The session message contains only `{ agent_id }`. Prompt, voice, tools and turn detection are read from the stored agent, which is why the browser and the phone behave the same.
+`server.mjs` contains the HTTP server, HTML/CSS and stringified voice client.
+`voxguard-client-state.mjs` provides browser state/redaction helpers;
+`voxguard-http.mjs` handles existing local session operations. `amd-client.mjs`
+and `amd-http.mjs` provide the preserved text review and dispatch. There is no
+bundler; `npm run build` validates ESM and generated browser JavaScript.
 
-## Environment
+`PORT` selects a fixed local port. If it is absent, the server starts at 3000 and
+tries another nearby port if occupied. Save server changes and restart before
+refreshing, since this application has no hot reload.
 
-| | |
-| --- | --- |
-| `ASSEMBLYAI_API_KEY` | Required. Stays in this process. |
-| `AGENT` | Which file in `agents/` to serve. Defaults to `minimal`. |
-| `AGENT_ID_<NAME>` | The id `npm run publish` saved for that file. Connected to as it is. |
-| `AGENT_ID` | Overrides the per-file keys, for serving one specific agent. |
-| `PORT` | Defaults to 3000, moves to the next free port if taken. |
-
-## Editing the page
-
-Everything is in [server.mjs](server.mjs). The client is the `clientApp` function, stringified and served as `/app.js`, so there is no build step. Save and refresh.
-
-## Hosting
-
-`render.yaml` is configured for one-click deploys. Render prompts for `ASSEMBLYAI_API_KEY` during Blueprint creation, since that is the only variable marked `sync: false`, and sets `PORT` itself. `AGENT` and `AGENT_ID` arrive with defaults and are editable under Environment on the service.
-
-With no id set the service publishes `AGENT` on boot and updates the agent of that name on later restarts, so restarts do not pile up duplicate agents. Setting `AGENT_ID` to the id from your `.env` is still better: the deployment then serves the same agent you tested locally.
-
-Anyone with the URL can start sessions billed to your key.
+For local test results and their scope, see the
+[verification record](../../docs/VERIFICATION.md). The
+[release checklist](../../docs/PUBLIC_RELEASE_CHECKLIST.md) covers source,
+private-artifact exclusions and unresolved publication gates.

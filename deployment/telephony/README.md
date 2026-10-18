@@ -1,5 +1,11 @@
 # Phone
 
+> Inherited starter reference. Current live telephony was not verified during
+> release preparation. The commands below can modify external agent, trunk and
+> phone-number state; they are outside the verified offline demo and must not be
+> run automatically. **AMD inference: NOT CONNECTED; live AMD work is paused.**
+> Use the [offline demo guide](../../docs/DEMO.md) for the public presentation.
+
 Attaches your agent to a phone number you own in Twilio. Twilio passes inbound calls to AssemblyAI over SIP, so there is no media server, audio bridge or webhook to run.
 
 ## 1. Clone

@@ -1,200 +1,133 @@
-<img src="assemblyai.png" width="500"/>
+# VoxGuard — Voice Action Firewall for Financial AI
 
----
+**AMD inference: NOT CONNECTED. Live AMD integration work is paused.**
+Radeon Cloud registration is blocked and no valid API key is available. No
+successful authenticated AMD inference has been verified. Provider tests use
+explicit mocks; they are not evidence of AMD model quality or GPU execution.
 
-[![Voice Agent API](https://img.shields.io/badge/docs-Voice%20Agent%20API-2545E6)](https://www.assemblyai.com/docs/voice-agents/voice-agent-api)
-[![Node](https://img.shields.io/badge/node-%E2%89%A518-5FA04E?logo=node.js&logoColor=white)](https://nodejs.org)
-[![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)](package.json)
-[![AssemblyAI Twitter](https://img.shields.io/twitter/follow/AssemblyAI?label=%40AssemblyAI&style=social)](https://twitter.com/AssemblyAI)
-[![AssemblyAI YouTube](https://img.shields.io/youtube/channel/subscribers/UCtatfZMf-8EkIwASXM4ts0A)](https://www.youtube.com/@AssemblyAI)
+VoxGuard separates an untrusted financial action proposal from deterministic
+policy and controlled execution. The repository builds on the AssemblyAI
+JavaScript voice-agent starter. Its bank, beneficiaries and transactions are
+synthetic; no real money moves.
 
-# AssemblyAI Voice Agent Starter for JS
+## Verified behavior
 
-Voice agents defined as JSON files. Publish one to your AssemblyAI account, then talk to it in a browser tab or by calling a phone number.
+- Policy returns `ALLOW`, `CHALLENGE` or `DENY` for the covered synthetic cases.
+- Amount and beneficiary confirmation bind to a proposal revision. Covered
+  corrections and new risk invalidate previous eligibility.
+- A separate server-side issuer creates scoped, signed execution permits.
+  The gateway rejects the tested forged, modified, expired and replayed permits.
+- Explicit synthetic execution goes through the gateway. Policy `ALLOW` alone
+  does not execute a transaction.
+- Secret Shield redacts covered credential patterns. Deterministic risk and
+  language fixtures cover the scenarios documented in the tests.
+- The existing browser app can start in text-only mode without initializing
+  AssemblyAI. With AMD configuration absent, it reports `NOT_CONFIGURED` and
+  extraction returns a safe `DENY` error with no permit or execution.
 
-Each file in [agents/](agents/) is the request body for `POST /v1/agents`. The starter sends it unchanged, saves the agent ID it gets back to `.env`, and both deployments connect using that ID. An agent you already have goes the other way, `npm run import <agent-id>` turns it into one of these files. Built on the [AssemblyAI Voice Agent API](https://www.assemblyai.com/products/voice-agent-api). Node 18 or later, no dependencies.
+These are local test and synthetic-demo results, not a production security
+certification or a claim that all attacks are prevented. See the
+[verification record](docs/VERIFICATION.md) for evidence and limits.
 
-There is a [Python version of this repo](https://github.com/AssemblyAI/voice-agent-starter-python) with the same agents and the same steps.
+## Architecture
 
-## Quickstart
+```mermaid
+flowchart LR
+    I[Untrusted input and action candidate] --> C[Local coordinator and risk findings]
+    C --> F[Deterministic firewall]
+    F -->|CHALLENGE or DENY| S[No execution]
+    F -->|ALLOW: eligibility only| P[Trusted permit issuer]
+    P --> E[Explicit execution request]
+    E --> G[Gateway validates current scope and permit]
+    G --> B[Synthetic bank]
+```
 
-### 1. Clone
+The preserved AMD text-review path uses the coordinator and firewall but has no
+permit issuer, gateway or bank connection. Its live provider remains **NOT
+CONNECTED**. See [architecture and trust boundaries](docs/ARCHITECTURE.md).
+
+## Run the verified offline demonstration
+
+The runtime has no third-party dependencies. `package.json` declares Node 18+;
+verification was performed using Node 26.0.0. Development-only TypeScript and
+Node type packages are locked in `package-lock.json`.
 
 ```sh
-git clone https://github.com/AssemblyAI/voice-agent-starter-js
-cd voice-agent-starter-js
-cp .env.example .env
+npm run demo:live-capability
+npm run demo:firewall
+npm run demo:permit
+npm run demo:multilingual
 ```
 
-### 2. Add your key
+The capability demo asserts six scenarios: normal controlled synthetic
+execution, replay rejection, safe-account denial, injection without authority,
+changed-risk rejection and correction requiring reconfirmation. These scripts
+use fixed synthetic data, local policy and scripted candidates. They do not
+call AMD or demonstrate live voice extraction.
 
-From [assemblyai.com/dashboard/api-keys](https://www.assemblyai.com/dashboard/api-keys):
+Follow the [demo instructions](docs/DEMO.md) for expected output and a short
+presentation script. The language CLI illustrates seed fixtures and uses a
+local display helper for its `Decision` line; use the capability demo and tests
+for actual firewall/gateway evidence. Yoruba, Hausa and Igbo fixtures remain
+`REVIEW_REQUIRED`; Nigerian Pidgin coverage is seeded rather than complete.
+
+## Show the AMD unavailable state
+
+In a POSIX shell, explicitly remove provider configuration for this one process:
 
 ```sh
-# .env
-ASSEMBLYAI_API_KEY=your_key_here
+env -u RADEON_API_KEY -u AMD_BASE_URL -u AMD_MODEL npm run start:amd
 ```
 
-### 3. Get an agent
+Open the printed localhost URL. This is the existing application in loopback
+text-only mode. Its runtime label `NOT_CONFIGURED` means AMD inference is **NOT
+CONNECTED**. Click **Extract with AMD** to show the verified configuration-error
+path. Confirmation stays disabled; no provider request, permit or bank call is
+made. There is no successful AMD extraction demo available in this release.
 
-Publish one of the examples:
+Do not use `npm start`, the IDE's `voice-agent-browser` launch configuration,
+`npm run publish`, `npm run phone` or the Render blueprint for this offline
+presentation. The original starter's normal startup can create/update an
+AssemblyAI agent when a stored ID is missing. Those paths are preserved but
+were not live-verified during this release preparation.
+
+## Tests and checks
 
 ```sh
-npm run publish                       # agents/minimal.jsonc
-# AGENT=http-tools npm run publish    # or any other file in agents/
+npm ci --ignore-scripts
+npm test
+npm run test:amd
+npm run typecheck
+npm run build
 ```
 
-Or import one you already have, shaped in the playground or the dashboard:
+Last full run: **320 passed, 0 failed, 0 skipped**, comprising the original
+269 tests and 51 AMD tests. The full run blocked environment-file content reads;
+two existing configuration tests otherwise invoke the agent-specific loader.
+The AMD HTTP test needs loopback binding permission in restricted environments.
+The AMD suite uses mocked provider responses and failures, not live inference.
 
-```sh
-npm run import <agent-id>          # writes agents/<its-name>.jsonc
-```
+Type checking covers the new adapter, review service and AMD HTTP handler, not
+the entire legacy codebase. Build validation checks ESM syntax and generated
+browser JavaScript; the application has no compiled bundle.
 
-Either way you end up with the same pair: a file in `agents/` and its id in `.env` as `AGENT_ID_<NAME>`. Publishing again updates that agent rather than creating another, and each file keeps its own, so switching with `AGENT=` never overwrites the last one.
+## Release status and documentation
 
-### 4. Talk to it
+- [Architecture and known limitations](docs/ARCHITECTURE.md)
+- [Verified demo instructions](docs/DEMO.md)
+- [Verification record](docs/VERIFICATION.md)
+- [Public-release checklist](docs/PUBLIC_RELEASE_CHECKLIST.md)
+- [Paused AMD adapter status](voxguard/amd/README.md)
+- [Browser modes](deployment/browser/README.md)
 
-```sh
-npm start
-```
+Public-release review remains pending, including license/attribution and Git
+history review. No push, agent publication or deployment is part of this work.
+Do not include real credentials, customer data, private transcripts or recordings
+in a submission. See the checklist for exclusions and claims that lack evidence.
 
-Open http://localhost:3000 and start the call.
+## Origin
 
-### 5. Put it on a phone number
-
-```sh
-# .env
-TWILIO_ACCOUNT_SID=AC...                          # console.twilio.com, top of the page
-TWILIO_AUTH_TOKEN=your_token_here                 # same place, hidden until you click it
-TWILIO_PHONE_NUMBER=+15551234567                  # a number already in your account, E.164
-TWILIO_TRUNK_DOMAIN=acme-agent.pstn.twilio.com    # a name you invent, must end .pstn.twilio.com
-```
-
-The trunk domain does not exist yet. You are naming the SIP trunk that gets created for you, and the name has to be unique across all of Twilio, so put something specific to you in front of `.pstn.twilio.com`. The phone number does have to exist already: buy one under Phone Numbers in the Twilio console first.
-
-```sh
-npm run phone
-```
-
-This creates the trunk, routes it to AssemblyAI, attaches your number to it, and binds the agent. Then call the number. Details in [deployment/telephony](deployment/telephony/).
-
----
-
-## Core examples
-
-Ten agent files. Four demonstrate a parameter, five demonstrate an integration, and one is the VoxGuard hackathon safety agent.
-
-| `AGENT=` | Demonstrates | Requires |
-| --- | --- | --- |
-| [`minimal`](agents/minimal.jsonc) | the three required fields, and the defaults applied to the rest | |
-| [`keyterms`](agents/keyterms.jsonc) | biasing transcription toward names and jargon | |
-| [`turn-taking`](agents/turn-taking.jsonc) | silence thresholds and interruption handling | |
-| [`byo-llm`](agents/byo-llm.jsonc) | Claude through the AssemblyAI gateway, or your own endpoint | |
-| [`http-tools`](agents/http-tools.jsonc) | tools that AssemblyAI calls on the agent's behalf | |
-| [`voxguard`](agents/voxguard.jsonc) | financial social-engineering safety behavior for the VoxGuard hackathon agent | |
-| [`exa-search`](agents/exa-search.jsonc) | web search during a call | `EXA_API_KEY` |
-| [`airtable-crm`](agents/airtable-crm.jsonc) | reading a caller record and writing one back | `AIRTABLE_*` |
-| [`cal-booking`](agents/cal-booking.jsonc) | checking availability, then booking a slot | `CAL_*` |
-| [`dtmf`](agents/dtmf.jsonc) | PCI compliance: card entry on the keypad, never in the transcript, the logs or the model | `DTMF_WEBHOOK_URL` |
-
-```sh
-AGENT=exa-search npm run publish
-npm start
-```
-
-To write your own, copy the closest file: `cp agents/http-tools.jsonc agents/my-agent.jsonc`. Every field is commented, with a link to the documentation page that defines it.
-
-## Importing an agent
-
-The playground is the quickest way to shape an agent. This is how it moves into code without being rebuilt by hand:
-
-```sh
-npm run import 8f3c1e2a-...
-```
-
-It writes `agents/<name>.jsonc`, the live agent as a file, headed with the id it came from. It records `AGENT_ID_<NAME>` in `.env`, so `npm run publish` sends a `PUT` to that same agent instead of creating a second one. It drops `id`, `created_at` and `updated_at`, which are not part of a create request. And it refuses to overwrite an existing file unless you pass `AGENT=<other-name>` or `OVERWRITE=1`.
-
-Credentials are the one thing it cannot recover. Tool header values and `llm[].api_key` are write-only on the API, so they come back blank. The import names the ones to restore, and they belong in `.env`, referenced from the file as `${VARS}`:
-
-```
-Header values are write-only and did not come back for: lookup.
-Put them in .env and reference them as ${VARS}.
-```
-
-From there it behaves like any other file in `agents/`: edit it, publish, call.
-
-## Where it answers
-
-| | | |
-| --- | --- | --- |
-| [Browser](deployment/browser/) | `npm start` | Serves a page with a call button and mints session tokens. The API key stays on the server. |
-| [Phone](deployment/telephony/) | `npm run phone` | Configures a Twilio SIP trunk and attaches the agent to your number. |
-
-Twilio passes the call to AssemblyAI over SIP, so nothing in this repo sits in the audio path.
-
-## Hosting the browser app
-
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/AssemblyAI/voice-agent-starter-js)
-
-Render reads [render.yaml](render.yaml) and prompts for exactly one value, `ASSEMBLYAI_API_KEY`, because that is the only variable marked `sync: false`. It sets `PORT` itself. The other two arrive with defaults you can change under Environment on the service:
-
-| Variable | Default | What it does |
-| --- | --- | --- |
-| `ASSEMBLYAI_API_KEY` | prompted | Stays on the server. Never sent to the page. |
-| `AGENT` | `minimal` | Which `agents/<name>.jsonc` the service publishes when it boots. |
-| `AGENT_ID` | empty | Paste an id from your `.env` to serve that exact agent, whichever file it came from. |
-
-Leaving `AGENT_ID` empty is fine. The service publishes `AGENT` on boot, and on later restarts it updates the agent of that name rather than creating another one. Setting it is still better, since the deployment then uses the same agent you tested locally and your phone number answers with.
-
-Anyone with the URL can start sessions billed to that key.
-
-## How it works
-
-```
-  copy an example                     npm run import <id>
-  or write your own                   an agent you already have
-           │                                   │
-           ▼                                   ▼
-agents/exa-search.jsonc     body of POST /v1/agents
-        + .env              the ${VARS} it references
-           │
-           ▼  npm run publish
-      AGENT_ID_EXA_SEARCH
-           ├──  npm start        browser tab
-           └──  npm run phone    phone number
-```
-
-The first publish sends `POST /v1/agents` and stores the returned ID in `.env` under a key of its own, `AGENT_ID_EXA_SEARCH` for that file. Later publishes send `PUT /v1/agents/{id}`, so the browser tab and the phone number both pick up the change on the next call, and publishing a different file leaves this one alone. A bare `AGENT_ID` overrides every per-file key.
-
-Values written as `${VAR}` anywhere in an agent file are substituted at publish time from `.env`, or from `agents/<name>.env` for credentials only one agent uses. Both files are gitignored, so the JSON can be committed.
-
-## Build with AI coding agents
-
-This repo includes [AGENTS.md](AGENTS.md), which Claude Code, Cursor and Copilot read for its conventions. The Voice Agent API changes, so point coding tools at the current documentation rather than letting them work from memory:
-
-> Always fetch https://assemblyai.com/docs/llms.txt before writing AssemblyAI code. The API has changed, do not rely on memorized parameter names.
-
-```sh
-claude mcp add --transport http --scope user assemblyai-docs https://mcp.assemblyai.com/docs
-npx skills add AssemblyAI/assemblyai-skill --global
-```
-
-See [Build with AI tools](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/build-with-ai-tools) and [Coding agent prompts](https://www.assemblyai.com/docs/coding-agent-prompts).
-
-## Voice Agent API
-
-Product: [Voice Agent API](https://www.assemblyai.com/products/voice-agent-api) · [Pricing](https://www.assemblyai.com/pricing) · [Dashboard](https://www.assemblyai.com/dashboard)
-
-Start here: [Documentation](https://www.assemblyai.com/docs/voice-agents/voice-agent-api) · [Create an agent](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/create-agent) · [Manage agents](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/manage-agents) · [Prompting guide](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/prompting-guide) · [Best practices](https://www.assemblyai.com/docs/voice-agents/best-practices)
-
-Configuration: [Voices](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/voices) · [Greeting](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/greeting) · [Turn detection](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/turn-detection-and-interruptions) · [Keyterms](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/transcription-prompt) · [Languages](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/supported-languages) · [Noise suppression](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/noise-suppression) · [Custom LLM](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/connect-your-own-llm)
-
-Tools: [Overview](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/tools/overview) · [HTTP tools](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/tools/http-tools) · [Client-side tools](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/tools/client-side-tools)
-
-Deployment: [Deploy](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/deploy) · [Browser integration](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/browser-integration) · [Connect to Twilio](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/connect-to-twilio) · [Use your own number](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/twilio-own-number) · [Webhooks](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/webhooks)
-
-Reference: [Session configuration](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/session-configuration) · [Events](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/events-reference) · [Message sequence](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/message-sequence) · [Session history](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/session-history) · [Troubleshooting](https://www.assemblyai.com/docs/voice-agents/voice-agent-api/troubleshooting)
-
-## Cost
-
-Sessions are billed to the API key that published the agent. Anyone with the deployed URL or the phone number can start a session on that key.
+Based on the [AssemblyAI JavaScript voice-agent starter](https://github.com/AssemblyAI/voice-agent-starter-js).
+Agent configurations and inherited browser/telephony utilities remain in the
+repository. Their presence is not a claim that every external integration was
+configured or live-tested for this release.

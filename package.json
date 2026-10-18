@@ -9,7 +9,12 @@
   },
   "scripts": {
     "start": "node deployment/browser/server.mjs",
-    "test": "node --test voxguard/risk/*.test.mjs voxguard/firewall/*.test.mjs voxguard/live/*.test.mjs voxguard/permit/*.test.mjs voxguard/shield/*.test.mjs voxguard/language/*.test.mjs deployment/browser/*.test.mjs",
+    "start:amd": "AMD_DEMO_ONLY=1 node deployment/browser/server.mjs",
+    "test": "node --test voxguard/risk/*.test.mjs voxguard/firewall/*.test.mjs voxguard/live/*.test.mjs voxguard/permit/*.test.mjs voxguard/shield/*.test.mjs voxguard/language/*.test.mjs voxguard/amd/*.test.mjs deployment/browser/*.test.mjs",
+    "test:amd": "node --test voxguard/amd/*.test.mjs",
+    "typecheck": "tsc --project jsconfig.amd.json",
+    "build": "node scripts/check-build.mjs",
+    "demo:amd": "node voxguard/demo/amd-demo.mjs",
     "demo:firewall": "node voxguard/demo/firewall-demo.mjs",
     "demo:permit": "node voxguard/demo/permit-gateway-demo.mjs",
     "demo:live-capability": "node voxguard/demo/live-capability-demo.mjs",
@@ -18,5 +23,9 @@
     "publish": "node publish.mjs",
     "import": "node import.mjs",
     "phone": "node deployment/telephony/connect.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "typescript": "^6.0.3"
   }
 }

@@ -1,5 +1,11 @@
 # VoxGuard Execution Permits
 
+> This is the milestone 5 capability design. Current release evidence is local
+> and synthetic; it does not establish durable/distributed financial execution.
+> See [architecture and limitations](../../docs/ARCHITECTURE.md) and
+> [verification](../../docs/VERIFICATION.md).
+> **AMD inference: NOT CONNECTED; live work is paused.**
+
 Milestone 5 proves that a firewall `ALLOW` is not an execution credential.
 The local permit issuer creates a short-lived signed capability only after the
 current deterministic firewall state is still eligible for a future gateway.

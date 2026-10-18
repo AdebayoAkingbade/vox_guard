@@ -1,5 +1,12 @@
 # VoxGuard Voice Action Firewall
 
+> Historical milestone 3B design notes. The repository now also contains a live
+> session store, permits, Secret Shield and a synthetic gateway. See the current
+> [architecture](../../docs/ARCHITECTURE.md) and
+> [verification record](../../docs/VERIFICATION.md) for their verified scope and
+> known limitations. **AMD inference: NOT CONNECTED; live work is paused.**
+> Milestone exclusions/future plans below are historical, not current release scope.
+
 Milestone 3B adds a deterministic local policy boundary for future financial actions. It does not execute transfers, call banks, call AssemblyAI, call an LLM, or modify the live browser pipeline.
 
 ## Authority Boundary

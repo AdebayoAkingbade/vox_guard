@@ -1,40 +1,55 @@
-# VoxGuard Live Pipeline
+# VoxGuard coordinator and synthetic execution
 
-Milestone 4 adds a local, ephemeral security decision pipeline between finalized
-AssemblyAI user transcripts and any future money-movement gateway.
+**AMD inference: NOT CONNECTED. Live AMD integration is paused.** This README
+describes existing local code and verified synthetic behavior, not a current
+live voice or AMD session.
 
-The AssemblyAI session registers a client-side function tool named
-`voxguard_action_candidate`. Its arguments are treated as untrusted extraction
-candidates only. The local coordinator owns all authorization state:
+`intent-tool.mjs` defines the untrusted `voxguard_action_candidate` contract.
+`coordinator.mjs` combines finalized user turns, deterministic risk findings,
+synthetic beneficiary resolution, proposal revisions and field confirmations.
+Only the existing deterministic firewall decides `ALLOW`, `CHALLENGE` or `DENY`.
 
-- finalized `transcript.user` events feed the Conversation Sentinel;
-- risk findings accumulate for the current browser session;
-- tool calls create or revise `TRANSFER_MONEY` proposals;
-- confirmations bind only to the current challenged proposal revision;
-- the existing deterministic firewall decides `ALLOW`, `CHALLENGE`, or `DENY`;
-- `ALLOW` only means eligible for a future gateway, never executed.
+`session-store.mjs` now also composes the permit issuer/validator, audit records,
+controlled gateway and synthetic bank. The original milestone 4 eligibility-only
+scope has been superseded by this synthetic execution path:
 
-No transfer, CRM write, bank call, or external LLM call happens in this
-milestone.
+- Finalized user turns feed the sentinel; partial speech and interruption events
+  are not authorization evidence.
+- Candidate transfers and corrections are untrusted inputs to local policy.
+- Covered corrections and new material risk invalidate prior eligibility.
+- Policy `ALLOW` may create a server-held ready permit, but never auto-executes.
+- Explicit Execute Demo invokes the gateway, which rechecks current scope,
+  signature, expiry and replay state before a synthetic operation.
+- No real bank or customer system is integrated. Permit/audit state is in memory.
 
-Manual local smoke test:
+## Verified local demonstration
 
-```bash
-npm test
-AGENT=voxguard npm start
+```sh
+npm run demo:live-capability
 ```
 
-Run the browser command only when `.env` already contains the published
-`AGENT_ID_VOXGUARD`; otherwise the starter's normal publish-on-missing-id path
-can create or update an agent.
+This uses scripted synthetic transcripts/candidates and prints six asserted
+security scenarios. It does not use a microphone or contact AssemblyAI/AMD.
+See [demo instructions](../../docs/DEMO.md) and
+[verification](../../docs/VERIFICATION.md).
 
-Then open the printed localhost URL and use a short call such as:
+The separate AMD text-review service reuses the coordinator without importing
+the live session store or any permit/gateway/bank component. Mocked extraction
+and a separate human control were tested; actual AMD inference is unavailable.
 
-```text
-Transfer five thousand naira to David.
-Yes, continue.
-```
+## Existing voice startup and limitation
 
-The Security tab should show a challenged proposal first, then
-`ELIGIBLE ONLY - NOT EXECUTED` after the confirmation. The spoken result should
-also state that no money moved.
+The inherited browser voice mode and configuration remain unchanged. Normal
+`npm start` and the current IDE launcher can publish/update an agent when a
+stored agent ID is absent. They are outside the offline presentation and were
+not live-verified for this release. Do not start or publish them automatically.
+
+The current confirmation matcher can accept affirmative words inside negative
+speech when an upstream model misclassifies the turn as confirmation. Audit
+probes reproduced policy eligibility and a ready permit without executing.
+This known limitation remains unchanged; passing tests do not establish safe
+production consent. The AMD intent contract rejects model-produced confirmation.
+
+See [architecture and trust boundaries](../../docs/ARCHITECTURE.md) for the full
+scope and limitations, and the [release checklist](../../docs/PUBLIC_RELEASE_CHECKLIST.md)
+for publication gates.

@@ -1,5 +1,12 @@
 # VoxGuard Risk Engine
 
+> Historical milestone 3 design notes. Later code connects this risk engine to
+> the coordinator, permits and synthetic gateway. Use the current
+> [architecture](../../docs/ARCHITECTURE.md) and
+> [verification record](../../docs/VERIFICATION.md) for release claims.
+> **AMD inference: NOT CONNECTED; live work is paused.** The future-tense scope
+> descriptions below apply to the original milestone, not the full repository.
+
 Milestone 3 adds a deterministic Conversation Sentinel and Risk Engine for VoxGuard AI. It does not change the live AssemblyAI voice pipeline and does not publish agents or start sessions.
 
 ## Architecture

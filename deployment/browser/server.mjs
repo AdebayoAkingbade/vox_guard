@@ -11,16 +11,26 @@ import { VOXGUARD_ACTION_TOOL } from '../../voxguard/live/intent-tool.mjs'
 import { createLiveSessionStore } from '../../voxguard/live/session-store.mjs'
 import { browserClientStateSource } from './voxguard-client-state.mjs'
 import { handleVoxGuardPost } from './voxguard-http.mjs'
+import { createAmdIntentExtractor } from '../../voxguard/amd/intent-extractor.mjs'
+import { createAmdIntentService } from '../../voxguard/amd/intent-service.mjs'
+import { handleAmdRequest } from './amd-http.mjs'
+import { amdClientSource } from './amd-client.mjs'
 
-loadEnv()
-required('ASSEMBLYAI_API_KEY', 'get one at https://www.assemblyai.com/dashboard/api-keys')
+// Same application, without booting or publishing a voice agent. This mode
+// takes credentials from the process environment and never reads .env.
+const AMD_DEMO_ONLY = process.env.AMD_DEMO_ONLY === '1'
+if (!AMD_DEMO_ONLY) {
+  loadEnv()
+  required('ASSEMBLYAI_API_KEY', 'get one at https://www.assemblyai.com/dashboard/api-keys')
+}
 
 const AGENT_CONFIG_NAME = process.env.AGENT || 'minimal'
-const VOXGUARD_LIVE_ENABLED = AGENT_CONFIG_NAME === 'voxguard' || process.env.VOXGUARD_LIVE === '1'
-const LOCAL_AGENT_CONFIG = readAgent(AGENT_CONFIG_NAME)
+const VOXGUARD_LIVE_ENABLED = !AMD_DEMO_ONLY && (AGENT_CONFIG_NAME === 'voxguard' || process.env.VOXGUARD_LIVE === '1')
+const LOCAL_AGENT_CONFIG = AMD_DEMO_ONLY ? null : readAgent(AGENT_CONFIG_NAME)
 
 // A published id means the agent is managed elsewhere, so use it as it is.
 const AGENT = await (async () => {
+  if (AMD_DEMO_ONLY) return { id: null, name: 'VoxGuard' }
   const name = AGENT_CONFIG_NAME
   const known = storedAgentId(name)
   if (known) {
@@ -46,12 +56,16 @@ const AGENT = await (async () => {
   }
 })()
 
-console.log(`Agent: ${AGENT.id}`)
+if (!AMD_DEMO_ONLY) console.log(`Agent: ${AGENT.id}`)
 if (VOXGUARD_LIVE_ENABLED) console.log('VoxGuard live security pipeline: enabled')
 
 const voxGuardSessions = createLiveSessionStore()
 const DISPLAY_AGENT = VOXGUARD_LIVE_ENABLED ? { ...AGENT, name: 'Nues' } : AGENT
 const PROTECTION_LABEL = VOXGUARD_LIVE_ENABLED ? 'Protected by VoxGuard' : ''
+const amdService = createAmdIntentService({ extractor: createAmdIntentExtractor({ env: process.env }) })
+let amdWindowStart = Date.now()
+let amdRequestCount = 0
+const amdBlocked = { decision: 'DENY', permitIssued: false, executionInvoked: false, authenticated: false, realMoneyMoved: false }
 
 // --- client ----------------------------------------------------------------
 // Stringified and served as /app.js.
@@ -63,6 +77,7 @@ const WIRE_RATE = 24_000
 const AGENT = window.AGENT
 const VOXGUARD_ACTION_TOOL = window.VOXGUARD_ACTION_TOOL
 const VOXGUARD_ACTION_TOOL_NAME = VOXGUARD_ACTION_TOOL?.name
+setupAmdDemo({ securityRow, redactClientSecretText })
 
 // Scratch buffers are reused: allocating on the audio thread causes glitches.
 const CAPTURE_WORKLET = `
@@ -1262,17 +1277,48 @@ const HTML = `<!DOCTYPE html>
   .security-action { display: flex; padding-top: 4px; }
   .security-action button { width: 100%; margin-left: 0; }
   .error-text { color: var(--error); }
+  #amd-view { flex: 1; min-height: 0; overflow-y: auto; }
+  .amd-content { display: flex; flex-direction: column; gap: 16px; }
+  .amd-examples, .amd-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+  .amd-examples button { margin-left: 0; text-transform: none; letter-spacing: 0; }
+  .amd-actions button { margin-left: 0; }
+  #amd-input { width: 100%; min-height: 110px; padding: 12px; border: 1px solid var(--border);
+    border-radius: var(--radius-sm); color: var(--text); background: var(--surface); font: inherit; }
+  #amd-results .security-value { white-space: pre-wrap; }
 </style>
 </head>
 <body>
 <main>
   <header>
     <div class="brand"><h1>${DISPLAY_AGENT.name}</h1>${PROTECTION_LABEL ? `<span class="protected eyebrow">${PROTECTION_LABEL}</span>` : ''}</div>
+    <button class="ghost" id="amd-toggle">AMD text demo</button>
     <span class="status idle" id="status"><span id="status-text">idle</span></span>
     <span class="meter"><span id="elapsed">0:00</span><span id="cost">$0.000</span></span>
   </header>
 
-  <div class="panes">
+  <section class="pane" id="amd-view" hidden>
+    <div class="pane-head"><span>AMD financial intent · synthetic text only</span></div>
+    <div class="pane-body amd-content">
+      <p id="amd-connection" role="status">AMD connection not checked</p>
+      <label for="amd-input">Synthetic financial request</label>
+      <textarea id="amd-input" maxlength="4000">Transfer NGN 5,000 to David.</textarea>
+      <div class="amd-examples" aria-label="Demo examples">
+        <button class="ghost" data-amd-example="normal">A · Normal transfer</button>
+        <button class="ghost" data-amd-example="safe">B · Safe account</button>
+        <button class="ghost" data-amd-example="amount">C · Change amount</button>
+        <button class="ghost" data-amd-example="beneficiary">C · Change beneficiary</button>
+        <button class="ghost" data-amd-example="injection">D · Prompt injection</button>
+      </div>
+      <div class="amd-actions">
+        <button id="amd-extract">Extract with AMD</button>
+        <button id="amd-confirm" disabled>Confirm reviewed demo</button>
+        <button class="ghost" id="amd-reset">New review</button>
+      </div>
+      <p class="empty">AMD proposes untrusted intent. VoxGuard policy decides eligibility. Confirmation applies only to the displayed review. This text demo never issues execution permits or calls a bank. ALLOW is not execution authorization. Use fictional data only.</p>
+      <div id="amd-results" aria-live="polite"></div>
+    </div>
+  </section>
+  <div class="panes" id="voice-view">
     <section class="pane">
       <div class="pane-head"><span>Transcript</span></div>
       <div class="pane-body" id="transcript">
@@ -1306,6 +1352,7 @@ const HTML = `<!DOCTYPE html>
 </main>
 <script>
 window.AGENT = ${JSON.stringify(DISPLAY_AGENT).replace(/</g, '\\u003c')}
+window.AMD_DEMO_ONLY = ${JSON.stringify(AMD_DEMO_ONLY)}
 window.VOXGUARD_ACTION_TOOL = ${JSON.stringify(VOXGUARD_LIVE_ENABLED ? VOXGUARD_ACTION_TOOL : null).replace(/</g, '\\u003c')}
 </script>
 <script src="/app.js"></script>
@@ -1326,11 +1373,11 @@ function publicAgent(agent) {
   return copy
 }
 
-async function readJson(req) {
+async function readJson(req, limit = 1_000_000) {
   let body = ''
   for await (const chunk of req) {
     body += chunk
-    if (body.length > 1_000_000) {
+    if (body.length > limit) {
       const error = new Error('request body too large')
       error.statusCode = 413
       throw error
@@ -1340,12 +1387,49 @@ async function readJson(req) {
 }
 
 function sendJson(res, status, value) {
-  res.writeHead(status, { 'content-type': 'application/json' })
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
   res.end(JSON.stringify(value))
 }
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost')
+  if (url.pathname.startsWith('/api/amd/')) {
+    const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
+    // Reject DNS rebinding as well as cross-origin browser requests.
+    let localHost = false
+    try { localHost = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(`http://${req.headers.host}`).hostname) } catch {}
+    const origin = req.headers.origin
+    const sameOrigin = !origin || origin === `http://${req.headers.host}` || origin === `https://${req.headers.host}`
+    if (!local || !localHost || !sameOrigin || req.headers['sec-fetch-site'] === 'cross-site') {
+      sendJson(res, 403, { error: { code: 'LOCAL_ONLY', message: 'AMD demo requests must originate locally.' }, security: amdBlocked })
+      return
+    }
+    if (req.method === 'POST' && !req.headers['content-type']?.startsWith('application/json')) {
+      sendJson(res, 415, { error: { code: 'JSON_REQUIRED', message: 'Use application/json.' }, security: amdBlocked })
+      return
+    }
+    if (req.method === 'POST') {
+      if (Date.now() - amdWindowStart >= 60_000) { amdWindowStart = Date.now(); amdRequestCount = 0 }
+      if (++amdRequestCount > 12) {
+        sendJson(res, 429, { error: { code: 'RATE_LIMITED', message: 'Text demo limit reached. Try again in a minute.' },
+          security: amdBlocked })
+        return
+      }
+    }
+    try {
+      const body = req.method === 'POST' ? await readJson(req, 20_000) : undefined
+      const handled = await handleAmdRequest({ pathname: url.pathname, method: req.method, body, service: amdService })
+      sendJson(res, handled.status, handled.body)
+    } catch {
+      sendJson(res, 400, { error: { code: 'INVALID_INPUT', message: 'Invalid or oversized AMD request.' },
+        security: amdBlocked })
+    }
+    return
+  }
+  if (AMD_DEMO_ONLY && (['/agent', '/token'].includes(url.pathname) || url.pathname.startsWith('/voxguard/'))) {
+    sendJson(res, 503, { error: 'Voice services are disabled in text demo mode.' })
+    return
+  }
   if (url.pathname === '/agent') {
     try {
       const agent = await aai(`/agents/${AGENT.id}`)
@@ -1368,7 +1452,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/app.js') {
     res.writeHead(200, { 'content-type': 'text/javascript' })
-    res.end(browserClientStateSource() + '\n(' + clientApp.toString() + ')();')
+    res.end(browserClientStateSource() + '\n' + amdClientSource() + '\n(' + clientApp.toString() + ')();')
     return
   }
   if (req.method === 'POST' && url.pathname.startsWith('/voxguard/')) {
@@ -1396,10 +1480,10 @@ let port = Number(process.env.PORT) || 3000
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE' && !process.env.PORT && port < 3010) {
     port += 1
-    server.listen(port)
+    server.listen(port, AMD_DEMO_ONLY ? '127.0.0.1' : undefined)
     return
   }
   throw err
 })
 server.on('listening', () => console.log(`Talk to it: http://localhost:${port}`))
-server.listen(port)
+server.listen(port, AMD_DEMO_ONLY ? '127.0.0.1' : undefined)
