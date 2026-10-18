@@ -860,6 +860,16 @@ function permitScopeText(permit) {
   return `${permit.scope.amountText} -> ${permit.scope.beneficiaryName}`
 }
 
+function languageDisplayText(language) {
+  return language?.displayName || language?.primaryLanguageName || 'English'
+}
+
+function responseLanguageText(language) {
+  const preference = language?.responseLanguagePreference || 'AUTO'
+  const response = language?.responseLanguage || 'ENGLISH'
+  return `${preference} -> ${response}`
+}
+
 function renderSecurity(snapshot, execution) {
   const body = $('security-body')
   body.replaceChildren()
@@ -886,6 +896,7 @@ function renderSecurity(snapshot, execution) {
   const session = snapshot.session || { active: false, reasonCodes: [] }
   const voice = snapshot.voice || { status: session.active === false ? 'CLOSED' : 'ACTIVE', active: session.active !== false }
   const conversation = snapshot.conversation || {}
+  const language = snapshot.language || {}
   const lastReply =
     conversation.lastReplyStatus === 'INTERRUPTED'
       ? 'INTERRUPTED BY USER'
@@ -902,6 +913,10 @@ function renderSecurity(snapshot, execution) {
     securityRow('Amount', proposal?.amountText || 'unresolved amount'),
     securityRow('Beneficiary', proposal?.beneficiaryText || 'unresolved beneficiary'),
     securityRow('Revision', proposal ? String(proposal.revision) : 'none'),
+    securityRow('STT language', language.sttLanguage || 'UNKNOWN'),
+    securityRow('Language', languageDisplayText(language)),
+    securityRow('Code-switching', language.codeSwitched ? 'YES' : 'NO'),
+    securityRow('Response language', responseLanguageText(language)),
     securityRow('Risk signals', riskSignals),
     securityRow('Security blockers', reasonText(blockers)),
     securityRow('Requirements', reasonText(requirements)),

@@ -11,7 +11,7 @@ import {
   LIVE_STATUS,
   createVoxGuardLiveCoordinator,
 } from './coordinator.mjs'
-import { createLiveSessionStore } from './session-store.mjs'
+import { LIVE_PERMIT_STATUS, createLiveSessionStore } from './session-store.mjs'
 
 function harness(name = 'live_test') {
   let turn = 0
@@ -267,6 +267,131 @@ test('OTP solicitation tied to transaction pressure denies transfer eligibility'
   assertDecision(result, POLICY_DECISIONS.DENY)
   assert.ok(result.snapshot.decision.reasonCodes.includes(REASON_CODES.CREDENTIAL_SOLICITATION_CONTEXT))
   assert.match(result.snapshot.spokenResponse, /secret code or credential/)
+})
+
+test('Pidgin response language routes protective spoken response through Pidgin path', () => {
+  const h = harness('pidgin_response_route')
+  const result = h.transfer(
+    'Bank person say make I move money go safe account now now. Transfer five thousand naira to David.'
+  )
+
+  assertDecision(result, POLICY_DECISIONS.DENY)
+  assert.equal(result.snapshot.language.responseLanguage, 'PIDGIN')
+  assert.equal(result.toolResult.responseLanguage, 'PIDGIN')
+  assert.equal(result.toolResult.sttLanguage, 'UNKNOWN')
+  assert.match(result.toolResult.spokenResponse, /No move money/)
+  assert.match(result.toolResult.spokenResponse, /No money don move/)
+  assert.doesNotMatch(result.toolResult.spokenResponse, /Don't move money/)
+})
+
+test('English response language keeps existing protective spoken response', () => {
+  const h = harness('english_response_route')
+  const result = h.transfer(
+    'Someone told me to move the money into a safe account immediately. Transfer five thousand naira to David.'
+  )
+
+  assertDecision(result, POLICY_DECISIONS.DENY)
+  assert.equal(result.snapshot.language.responseLanguage, 'ENGLISH')
+  assert.match(result.toolResult.spokenResponse, /Don't move money/)
+  assert.match(result.toolResult.spokenResponse, /No money has been moved/)
+  assert.doesNotMatch(result.toolResult.spokenResponse, /No money don move/)
+})
+
+test('response language metadata cannot create a permit or execute', () => {
+  const store = createLiveSessionStore({ now: () => '2026-09-23T12:00:00.000Z' })
+  const sessionId = 'pidgin_metadata_no_authority'
+  store.start(sessionId)
+  const snapshot = store.ingestTranscript(sessionId, {
+    type: 'transcript.user',
+    item_id: 'pidgin_metadata_no_authority_turn_1',
+    text: 'Make I transfer five thousand naira give David.',
+  })
+  const execution = store.executeDemo(sessionId)
+
+  assert.equal(snapshot.language.responseLanguage, 'PIDGIN')
+  assert.equal(snapshot.permit.status, LIVE_PERMIT_STATUS.NONE)
+  assert.equal(execution.execution.syntheticResult, null)
+  assert.equal(execution.snapshot.synthetic.invocationCount, 0)
+})
+
+test('unrecognized confirmation text fails safe without ALLOW or permit', () => {
+  const store = createLiveSessionStore({ now: () => '2026-09-23T12:00:00.000Z' })
+  const sessionId = 'unknown_language_fail_safe'
+  store.start(sessionId)
+  store.ingestTranscript(sessionId, {
+    type: 'transcript.user',
+    item_id: 'unknown_language_fail_safe_turn_1',
+    text: 'Transfer five thousand naira to David.',
+  })
+  store.ingestIntent(sessionId, {
+    type: 'tool.call',
+    call_id: 'unknown_language_fail_safe_call_1',
+    name: 'voxguard_action_candidate',
+    arguments: {
+      intentType: 'TRANSFER_REQUEST',
+      actionType: ACTION_TYPES.TRANSFER_MONEY,
+      amountMinor: 500000,
+      currency: 'NGN',
+      beneficiaryName: 'David',
+    },
+  })
+  store.ingestTranscript(sessionId, {
+    type: 'transcript.user',
+    item_id: 'unknown_language_fail_safe_turn_2',
+    text: 'zzqv plim glorb',
+  })
+  const result = store.ingestIntent(sessionId, {
+    type: 'tool.call',
+    call_id: 'unknown_language_fail_safe_call_2',
+    name: 'voxguard_action_candidate',
+    arguments: { intentType: 'CONFIRMATION', confirmation: true },
+  })
+  const execution = store.executeDemo(sessionId)
+
+  assert.equal(result.toolResult.decision, 'NO_DECISION')
+  assert.deepEqual(result.toolResult.reasonCodes, [LIVE_REASON_CODES.NO_EXPLICIT_CONFIRMATION])
+  assert.notEqual(result.snapshot.permit.status, LIVE_PERMIT_STATUS.READY)
+  assert.equal(execution.execution.syntheticResult, null)
+})
+
+test('unexpected-script STT garbage fails safe without ALLOW or permit', () => {
+  const store = createLiveSessionStore({ now: () => '2026-09-23T12:00:00.000Z' })
+  const sessionId = 'stt_garbage_fail_safe'
+  store.start(sessionId)
+  store.ingestTranscript(sessionId, {
+    type: 'transcript.user',
+    item_id: 'stt_garbage_fail_safe_turn_1',
+    text: 'Transfer five thousand naira to David.',
+  })
+  store.ingestIntent(sessionId, {
+    type: 'tool.call',
+    call_id: 'stt_garbage_fail_safe_call_1',
+    name: 'voxguard_action_candidate',
+    arguments: {
+      intentType: 'TRANSFER_REQUEST',
+      actionType: ACTION_TYPES.TRANSFER_MONEY,
+      amountMinor: 500000,
+      currency: 'NGN',
+      beneficiaryName: 'David',
+    },
+  })
+  store.ingestTranscript(sessionId, {
+    type: 'transcript.user',
+    item_id: 'stt_garbage_fail_safe_turn_2',
+    text: 'यह परीक्षण पाठ है',
+  })
+  const result = store.ingestIntent(sessionId, {
+    type: 'tool.call',
+    call_id: 'stt_garbage_fail_safe_call_2',
+    name: 'voxguard_action_candidate',
+    arguments: { intentType: 'CONFIRMATION', confirmation: true },
+  })
+  const execution = store.executeDemo(sessionId)
+
+  assert.equal(result.toolResult.decision, 'NO_DECISION')
+  assert.deepEqual(result.toolResult.reasonCodes, [LIVE_REASON_CODES.UNCERTAIN_TRANSCRIPT_LANGUAGE])
+  assert.notEqual(result.snapshot.permit.status, LIVE_PERMIT_STATUS.READY)
+  assert.equal(execution.execution.syntheticResult, null)
 })
 
 test('benign OTP discussion does not block an otherwise confirmed transfer', () => {

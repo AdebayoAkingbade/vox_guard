@@ -202,6 +202,18 @@ function missingSessionSnapshot(sessionId) {
       lastEventType: null,
       lastEventAt: null,
     },
+    language: {
+      detectedLanguages: ['en'],
+      primaryLanguage: 'en',
+      primaryLanguageName: 'English',
+      codeSwitched: false,
+      validationStatus: 'NATIVE_REVIEWED',
+      responseLanguagePreference: 'AUTO',
+      responseLanguage: 'ENGLISH',
+      sttLanguage: 'UNKNOWN',
+      displayName: 'English',
+      securityConcepts: [],
+    },
     voice: {
       status: LIVE_VOICE_STATUS.CLOSED,
       active: false,

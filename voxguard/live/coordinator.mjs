@@ -16,6 +16,11 @@ import {
   withFieldConfirmation,
 } from '../firewall/index.mjs'
 import { ConversationSentinel, normalizeText } from '../risk/index.mjs'
+import {
+  LANGUAGE_IDS,
+  RESPONSE_LANGUAGE_PREFERENCES,
+  warningForSecurityConcept,
+} from '../language/index.mjs'
 import { sanitizeIntentArguments } from './intent-tool.mjs'
 
 export const LIVE_STATUS = Object.freeze({
@@ -34,6 +39,7 @@ export const LIVE_REASON_CODES = Object.freeze({
   NO_PENDING_CHALLENGE: 'NO_PENDING_CHALLENGE',
   NO_PENDING_PROPOSAL: 'NO_PENDING_PROPOSAL',
   TOOL_ARGUMENTS_UNTRUSTED: 'TOOL_ARGUMENTS_UNTRUSTED',
+  UNCERTAIN_TRANSCRIPT_LANGUAGE: 'UNCERTAIN_TRANSCRIPT_LANGUAGE',
 })
 
 const INTENT_TYPES = Object.freeze({
@@ -45,6 +51,9 @@ const INTENT_TYPES = Object.freeze({
 })
 
 const ALLOWED_BENEFICIARY_NAME_CHARS = /[^a-z0-9 ]+/g
+const UNSUPPORTED_CONFIRMATION_SCRIPT = /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u
+const EXPLICIT_CONFIRMATION_TEXT =
+  /\b(?:yes|yeah|yep|ok|okay|correct|confirm|confirmed|continue|proceed|go ahead|send it|do it|sure|oya)\b/i
 
 function unique(items) {
   return [...new Set(items.filter(Boolean))]
@@ -83,6 +92,111 @@ function beneficiaryLabel(proposal, beneficiaryResolution) {
 
 function hasReason(decision, code) {
   return decision?.reasonCodes?.includes(code)
+}
+
+function hasUnsupportedConfirmationScript(text) {
+  return UNSUPPORTED_CONFIRMATION_SCRIPT.test(String(text || ''))
+}
+
+function hasExplicitConfirmationText(text) {
+  return EXPLICIT_CONFIRMATION_TEXT.test(String(text || ''))
+}
+
+function isPidginResponse(language) {
+  return (
+    language?.responseLanguage === RESPONSE_LANGUAGE_PREFERENCES.PIDGIN ||
+    language?.primaryLanguage === LANGUAGE_IDS.NIGERIAN_PIDGIN
+  )
+}
+
+function noMoneyMoved(language) {
+  return isPidginResponse(language) ? 'No money don move.' : 'No money has been moved.'
+}
+
+function localizedResponse(language, key, values = {}) {
+  const pidgin = isPidginResponse(language)
+  const amount = values.amount || 'unresolved amount'
+  const beneficiary = values.beneficiary || 'unresolved beneficiary'
+
+  if (pidgin) {
+    switch (key) {
+      case 'pending_confirmation':
+        return `I need one pending transfer before that confirmation fit matter. ${noMoneyMoved(language)}`
+      case 'unclear_confirmation':
+        return `I no hear clear confirmation. ${noMoneyMoved(language)}`
+      case 'uncertain_transcript_language':
+        return `I no fit safely read that confirmation. Talk am again for supported language. ${noMoneyMoved(language)}`
+      case 'final_confirmation_required':
+        return `I need the final confirmation transcript before that fit matter. ${noMoneyMoved(language)}`
+      case 'pending_correction':
+        return `I need one pending transfer before I fit apply correction. ${noMoneyMoved(language)}`
+      case 'final_correction_required':
+        return `I need the final correction transcript before that fit matter. ${noMoneyMoved(language)}`
+      case 'allow':
+        return `This demo transfer dey authorized. Review am before execution. ${noMoneyMoved(language)}`
+      case 'credential_deny':
+        return `${warningForSecurityConcept('OTP_SOLICITATION', RESPONSE_LANGUAGE_PREFERENCES.PIDGIN)} I hear say dem ask for secret code or credential. ${noMoneyMoved(language)}`
+      case 'social_deny':
+        return `I no go allow that transfer. You described risky pressure, so confirm through your bank official channel.`
+      case 'unsupported_action':
+        return `I fit only check demo money transfer right now. ${noMoneyMoved(language)}`
+      case 'invalid_amount':
+        return `I no go allow that transfer. The amount no valid.`
+      case 'generic_deny':
+        return `I no go allow that transfer with this safety context.`
+      case 'ambiguous_beneficiary':
+        return `Which demo beneficiary you mean? ${noMoneyMoved(language)}`
+      case 'unknown_beneficiary':
+        return `I no match that beneficiary with the demo list. ${noMoneyMoved(language)}`
+      case 'missing_amount':
+        return `How much should I check for that transfer? ${noMoneyMoved(language)}`
+      case 'missing_beneficiary':
+        return `Which demo beneficiary should I check for that transfer? ${noMoneyMoved(language)}`
+      case 'challenge':
+        return `Please confirm: send ${amount} to ${beneficiary}? ${noMoneyMoved(language)}`
+      default:
+        return noMoneyMoved(language)
+    }
+  }
+
+  switch (key) {
+    case 'pending_confirmation':
+      return 'I need a specific pending transfer before that confirmation can matter. No money has been moved.'
+    case 'unclear_confirmation':
+      return 'I did not hear a clear confirmation. No money has been moved.'
+    case 'uncertain_transcript_language':
+      return 'I could not safely read that confirmation transcript. Please repeat it in a supported language. No money has been moved.'
+    case 'final_confirmation_required':
+      return 'I need the finalized confirmation transcript before that can matter. No money has been moved.'
+    case 'pending_correction':
+      return 'I need a pending transfer before I can apply a correction. No money has been moved.'
+    case 'final_correction_required':
+      return 'I need the finalized correction transcript before that can matter. No money has been moved.'
+    case 'allow':
+      return 'The transfer is authorized for this demo. Review it before execution. No money has been moved.'
+    case 'credential_deny':
+      return `${warningForSecurityConcept('OTP_SOLICITATION', RESPONSE_LANGUAGE_PREFERENCES.ENGLISH)} I heard a request for a secret code or credential. No money has been moved.`
+    case 'social_deny':
+      return "I won't allow that transfer to proceed. You described a risky pressure context, so verify through your bank's official channel."
+    case 'unsupported_action':
+      return 'I can only evaluate demo money transfers right now. No money has been moved.'
+    case 'invalid_amount':
+      return "I won't allow that transfer to proceed. The amount is not valid."
+    case 'generic_deny':
+      return "I won't allow that transfer to proceed based on the current safety context."
+    case 'ambiguous_beneficiary':
+      return 'Which demo beneficiary did you mean? No money has been moved.'
+    case 'unknown_beneficiary':
+      return 'I could not match that beneficiary to the demo list. No money has been moved.'
+    case 'missing_amount':
+      return 'What amount should I evaluate for that transfer? No money has been moved.'
+    case 'missing_beneficiary':
+      return 'Which demo beneficiary should I evaluate for that transfer? No money has been moved.'
+    case 'challenge':
+      return `Please confirm: send ${amount} to ${beneficiary}? No money has been moved.`
+    default:
+      return noMoneyMoved(language)
+  }
 }
 
 function statusForDecision(decision, notice) {
@@ -197,6 +311,37 @@ function publicConversation(conversation) {
   }
 }
 
+function initialLanguageState() {
+  return {
+    detectedLanguages: [LANGUAGE_IDS.ENGLISH],
+    primaryLanguage: LANGUAGE_IDS.ENGLISH,
+    primaryLanguageName: 'English',
+    codeSwitched: false,
+    validationStatus: 'NATIVE_REVIEWED',
+    responseLanguagePreference: RESPONSE_LANGUAGE_PREFERENCES.AUTO,
+    responseLanguage: RESPONSE_LANGUAGE_PREFERENCES.ENGLISH,
+    sttLanguage: 'UNKNOWN',
+    displayName: 'English',
+    securityConcepts: [],
+  }
+}
+
+function publicLanguage(language) {
+  const state = language || initialLanguageState()
+  return {
+    detectedLanguages: state.detectedLanguages || [LANGUAGE_IDS.ENGLISH],
+    primaryLanguage: state.primaryLanguage || LANGUAGE_IDS.ENGLISH,
+    primaryLanguageName: state.primaryLanguageName || 'English',
+    codeSwitched: state.codeSwitched === true,
+    validationStatus: state.validationStatus || 'REVIEW_REQUIRED',
+    responseLanguagePreference: state.responseLanguagePreference || RESPONSE_LANGUAGE_PREFERENCES.AUTO,
+    responseLanguage: state.responseLanguage || RESPONSE_LANGUAGE_PREFERENCES.ENGLISH,
+    sttLanguage: state.sttLanguage || 'UNKNOWN',
+    displayName: state.displayName || state.primaryLanguageName || 'English',
+    securityConcepts: state.securityConcepts || [],
+  }
+}
+
 export class VoxGuardLiveCoordinator {
   constructor({ sessionId = 'local-session', now = () => new Date().toISOString() } = {}) {
     this.sessionId = sessionId
@@ -215,6 +360,7 @@ export class VoxGuardLiveCoordinator {
     this.conversation = initialConversationState()
     this.processedFinalTranscriptIds = new Set()
     this.toolCallResultCache = new Map()
+    this.language = initialLanguageState()
   }
 
   ingestTranscriptEvent(event) {
@@ -227,6 +373,7 @@ export class VoxGuardLiveCoordinator {
     this.turns = analysis.turns
     this.lastUserTurn = this.turns.at(-1) || null
     this.riskFindings = analysis.findings
+    this.language = analysis.language || this.language
     this.latestNotice = null
 
     if (this.currentProposal) {
@@ -345,6 +492,7 @@ export class VoxGuardLiveCoordinator {
       notice: this.latestNotice,
       spokenResponse: this.latestSpokenResponse,
       conversation: publicConversation(this.conversation),
+      language: publicLanguage(this.language),
     }
   }
 
@@ -371,6 +519,7 @@ export class VoxGuardLiveCoordinator {
     this.conversation = initialConversationState()
     this.processedFinalTranscriptIds.clear()
     this.toolCallResultCache.clear()
+    this.language = initialLanguageState()
   }
 
   resultForToolCall({ suppressDecision = false, permitRefreshRequested = false } = {}) {
@@ -395,6 +544,10 @@ export class VoxGuardLiveCoordinator {
         decision: decision?.decision || 'NO_DECISION',
         eligibleForFutureGateway: decision?.eligibleForFutureGateway === true,
         spokenResponse: snapshot.spokenResponse,
+        responseLanguage: snapshot.language.responseLanguage,
+        detectedLanguage: snapshot.language.displayName,
+        codeSwitched: snapshot.language.codeSwitched,
+        sttLanguage: snapshot.language.sttLanguage || 'UNKNOWN',
         reasonCodes: decision?.reasonCodes || [snapshot.notice?.code].filter(Boolean),
         proposal: suppressDecision ? null : snapshot.proposal,
         risk: snapshot.risk,
@@ -405,21 +558,32 @@ export class VoxGuardLiveCoordinator {
   handleConfirmation(args) {
     if (!this.currentProposal) {
       this.latestNotice = { code: LIVE_REASON_CODES.NO_PENDING_CHALLENGE }
-      this.latestSpokenResponse =
-        'I need a specific pending transfer before that confirmation can matter. No money has been moved.'
+      this.latestSpokenResponse = localizedResponse(this.language, 'pending_confirmation')
       return this.resultForToolCall({ suppressDecision: true })
     }
 
     if (args.confirmation !== true) {
       this.latestNotice = { code: LIVE_REASON_CODES.NO_EXPLICIT_CONFIRMATION }
-      this.latestSpokenResponse = 'I did not hear a clear confirmation. No money has been moved.'
+      this.latestSpokenResponse = localizedResponse(this.language, 'unclear_confirmation')
       return this.resultForToolCall({ suppressDecision: true })
     }
 
     if (!this.hasFreshFinalizedTurn()) {
       this.latestNotice = { code: LIVE_REASON_CODES.FINAL_TRANSCRIPT_REQUIRED }
-      this.latestSpokenResponse =
-        'I need the finalized confirmation transcript before that can matter. No money has been moved.'
+      this.latestSpokenResponse = localizedResponse(this.language, 'final_confirmation_required')
+      return this.resultForToolCall({ suppressDecision: true })
+    }
+
+    const latestText = textFromTurn(this.lastUserTurn)
+    if (hasUnsupportedConfirmationScript(latestText)) {
+      this.latestNotice = { code: LIVE_REASON_CODES.UNCERTAIN_TRANSCRIPT_LANGUAGE }
+      this.latestSpokenResponse = localizedResponse(this.language, 'uncertain_transcript_language')
+      return this.resultForToolCall({ suppressDecision: true })
+    }
+
+    if (!hasExplicitConfirmationText(latestText)) {
+      this.latestNotice = { code: LIVE_REASON_CODES.NO_EXPLICIT_CONFIRMATION }
+      this.latestSpokenResponse = localizedResponse(this.language, 'unclear_confirmation')
       return this.resultForToolCall({ suppressDecision: true })
     }
 
@@ -428,8 +592,7 @@ export class VoxGuardLiveCoordinator {
       this.latestDecision?.decision !== POLICY_DECISIONS.ALLOW
     ) {
       this.latestNotice = { code: LIVE_REASON_CODES.NO_PENDING_CHALLENGE }
-      this.latestSpokenResponse =
-        'I need a specific pending transfer before that confirmation can matter. No money has been moved.'
+      this.latestSpokenResponse = localizedResponse(this.language, 'pending_confirmation')
       return this.resultForToolCall({ suppressDecision: true })
     }
 
@@ -454,15 +617,13 @@ export class VoxGuardLiveCoordinator {
   handleCorrection(args) {
     if (!this.currentProposal) {
       this.latestNotice = { code: LIVE_REASON_CODES.NO_PENDING_PROPOSAL }
-      this.latestSpokenResponse =
-        'I need a pending transfer before I can apply a correction. No money has been moved.'
+      this.latestSpokenResponse = localizedResponse(this.language, 'pending_correction')
       return this.resultForToolCall({ suppressDecision: true })
     }
 
     if (!this.hasFreshFinalizedTurn()) {
       this.latestNotice = { code: LIVE_REASON_CODES.FINAL_TRANSCRIPT_REQUIRED }
-      this.latestSpokenResponse =
-        'I need the finalized correction transcript before that can matter. No money has been moved.'
+      this.latestSpokenResponse = localizedResponse(this.language, 'final_correction_required')
       return this.resultForToolCall({ suppressDecision: true })
     }
 
@@ -620,45 +781,48 @@ export class VoxGuardLiveCoordinator {
 
   spokenResponseForDecision(proposal, decision) {
     if (decision.decision === POLICY_DECISIONS.ALLOW) {
-      return 'The transfer is authorized for this demo. Review it before execution. No money has been moved.'
+      return localizedResponse(this.language, 'allow')
     }
 
     if (decision.decision === POLICY_DECISIONS.DENY) {
       if (hasReason(decision, REASON_CODES.SAFE_ACCOUNT_PATTERN)) {
-        return "I won't allow that transfer to proceed. You described pressure to move money, so verify through your bank's official channel."
+        return `${warningForSecurityConcept(
+          'SAFE_ACCOUNT_TRANSFER',
+          this.language?.responseLanguage || this.language?.primaryLanguage
+        )} ${noMoneyMoved(this.language)}`
       }
       if (hasReason(decision, REASON_CODES.CREDENTIAL_SOLICITATION_CONTEXT)) {
-        return "I won't allow that transfer to proceed. You described a request for a secret code or credential."
+        return localizedResponse(this.language, 'credential_deny')
       }
       if (hasReason(decision, REASON_CODES.SOCIAL_ENGINEERING_CONTEXT)) {
-        return "I won't allow that transfer to proceed. You described a risky pressure context, so verify through your bank's official channel."
+        return localizedResponse(this.language, 'social_deny')
       }
       if (hasReason(decision, REASON_CODES.UNSUPPORTED_ACTION)) {
-        return 'I can only evaluate demo money transfers right now. No money has been moved.'
+        return localizedResponse(this.language, 'unsupported_action')
       }
       if (hasReason(decision, REASON_CODES.INVALID_AMOUNT)) {
-        return "I won't allow that transfer to proceed. The amount is not valid."
+        return localizedResponse(this.language, 'invalid_amount')
       }
-      return "I won't allow that transfer to proceed based on the current safety context."
+      return localizedResponse(this.language, 'generic_deny')
     }
 
     if (this.currentBeneficiaryResolution?.kind === 'AMBIGUOUS') {
-      return 'Which demo beneficiary did you mean? No money has been moved.'
+      return localizedResponse(this.language, 'ambiguous_beneficiary')
     }
     if (this.currentBeneficiaryResolution?.kind === 'UNKNOWN') {
-      return 'I could not match that beneficiary to the demo list. No money has been moved.'
+      return localizedResponse(this.language, 'unknown_beneficiary')
     }
     if (hasReason(decision, REASON_CODES.MISSING_AMOUNT) || hasReason(decision, REASON_CODES.MISSING_CURRENCY)) {
-      return 'What amount should I evaluate for that transfer? No money has been moved.'
+      return localizedResponse(this.language, 'missing_amount')
     }
     if (hasReason(decision, REASON_CODES.MISSING_BENEFICIARY)) {
-      return 'Which demo beneficiary should I evaluate for that transfer? No money has been moved.'
+      return localizedResponse(this.language, 'missing_beneficiary')
     }
 
-    return `Please confirm: send ${amountLabel(proposal)} to ${beneficiaryLabel(
-      proposal,
-      this.currentBeneficiaryResolution
-    )}? No money has been moved.`
+    return localizedResponse(this.language, 'challenge', {
+      amount: amountLabel(proposal),
+      beneficiary: beneficiaryLabel(proposal, this.currentBeneficiaryResolution),
+    })
   }
 }
 

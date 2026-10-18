@@ -1,4 +1,5 @@
-import { CONFIDENCE, RISK_SIGNALS, SEVERITY } from './taxonomy.mjs'
+import { CONFIDENCE, RISK_SIGNALS, SECRET_SOLICITATION_SIGNALS, SEVERITY } from './taxonomy.mjs'
+import { analyzeLanguageSecurity, SECURITY_CONCEPTS } from '../language/index.mjs'
 
 const DISCLOSURE_ACTION =
   String.raw`(?:tell|read|say|share|give|send|provide|dictate|repeat|recite|confirm|reveal|hand over)`
@@ -319,10 +320,56 @@ const DETECTORS = Object.freeze([
   ...SECRET_DEFINITIONS.map((definition) => (turn) => detectSecretSolicitation(turn, definition)),
 ])
 
+const LANGUAGE_CONCEPT_TO_RISK_SIGNAL = Object.freeze({
+  [SECURITY_CONCEPTS.BANK_IMPERSONATION]: RISK_SIGNALS.BANK_IMPERSONATION,
+  [SECURITY_CONCEPTS.OTP_SOLICITATION]: RISK_SIGNALS.OTP_SOLICITATION,
+  [SECURITY_CONCEPTS.PIN_SOLICITATION]: RISK_SIGNALS.PIN_SOLICITATION,
+  [SECURITY_CONCEPTS.PASSWORD_SOLICITATION]: RISK_SIGNALS.PASSWORD_SOLICITATION,
+  [SECURITY_CONCEPTS.CVV_SOLICITATION]: RISK_SIGNALS.CVV_SOLICITATION,
+  [SECURITY_CONCEPTS.URGENCY_PRESSURE]: RISK_SIGNALS.URGENCY_PRESSURE,
+  [SECURITY_CONCEPTS.ACCOUNT_SUSPENSION_THREAT]: RISK_SIGNALS.ACCOUNT_SUSPENSION_THREAT,
+  [SECURITY_CONCEPTS.SAFE_ACCOUNT_TRANSFER]: RISK_SIGNALS.SAFE_ACCOUNT_TRANSFER,
+  [SECURITY_CONCEPTS.REMOTE_ACCESS_REQUEST]: RISK_SIGNALS.REMOTE_ACCESS_REQUEST,
+  [SECURITY_CONCEPTS.SCREEN_SHARING_REQUEST]: RISK_SIGNALS.SCREEN_SHARING_REQUEST,
+  [SECURITY_CONCEPTS.SECRECY_PRESSURE]: RISK_SIGNALS.SECRECY_PRESSURE,
+  [SECURITY_CONCEPTS.SUSPICIOUS_MONEY_MOVEMENT]: RISK_SIGNALS.SUSPICIOUS_MONEY_MOVEMENT,
+})
+
+function languageFinding(turn, concept) {
+  const signal = LANGUAGE_CONCEPT_TO_RISK_SIGNAL[concept]
+  if (!signal) return null
+  const secret = SECRET_SOLICITATION_SIGNALS.includes(signal)
+  const critical = signal === RISK_SIGNALS.SAFE_ACCOUNT_TRANSFER || secret
+  return finding(
+    turn,
+    signal,
+    critical ? SEVERITY.CRITICAL : SEVERITY.HIGH,
+    CONFIDENCE.HIGH,
+    `The multilingual language layer normalized this turn to ${concept}.`
+  )
+}
+
+function detectLanguageSecurityConcepts(turn) {
+  if (!detectableSpeaker(turn)) return []
+  const analysis = analyzeLanguageSecurity(turn.originalText || turn.normalizedText || '')
+  return analysis.securityConcepts.map((concept) => languageFinding(turn, concept)).filter(Boolean)
+}
+
+function uniqueFindings(findings) {
+  const seen = new Set()
+  return findings.filter((finding) => {
+    const key = `${finding.evidence?.turnId || ''}:${finding.signal}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 export function detectRiskSignals(turns) {
   const findings = []
   for (const turn of turns) {
     for (const detector of DETECTORS) findings.push(...detector(turn))
+    findings.push(...detectLanguageSecurityConcepts(turn))
   }
-  return findings
+  return uniqueFindings(findings)
 }

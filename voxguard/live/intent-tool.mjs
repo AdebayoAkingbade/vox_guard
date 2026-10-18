@@ -6,7 +6,7 @@ export const VOXGUARD_ACTION_TOOL = Object.freeze({
   type: 'function',
   name: VOXGUARD_ACTION_TOOL_NAME,
   description:
-    'Extract an untrusted financial action candidate for VoxGuard policy review, then use the returned spokenResponse for the next reply. Use when the user asks to send, transfer, or pay money, corrects a transfer amount or beneficiary, or confirms a pending VoxGuard transfer challenge. This tool never moves money and never authorizes policy.',
+    'Extract an untrusted financial action candidate for VoxGuard policy review, then read the returned spokenResponse verbatim as the next reply, preserving its responseLanguage. Use when the user asks to send, transfer, or pay money, corrects a transfer amount or beneficiary, or confirms a pending VoxGuard transfer challenge. This tool never moves money and never authorizes policy.',
   parameters: {
     type: 'object',
     properties: {

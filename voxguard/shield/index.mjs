@@ -1,4 +1,10 @@
 import { detectRiskSignals, normalizeText, normalizeTurn, RISK_SIGNALS, SECRET_SOLICITATION_SIGNALS } from '../risk/index.mjs'
+import {
+  analyzeLanguageSecurity,
+  collectLanguageSecretRedactions,
+  isSecretSolicitationConcept,
+  warningForSecurityConcept,
+} from '../language/index.mjs'
 
 export const SECRET_SHIELD_REDACTION = '[REDACTED]'
 
@@ -156,6 +162,7 @@ function isClearlyAmountOrReference(text, start, end) {
 }
 
 function hasCredentialAssociation(contextBeforeLiteral) {
+  if (contextBeforeLiteral.includes(SECRET_SHIELD_REDACTION)) return false
   return CREDENTIAL_ASSOCIATION_PATTERN.test(contextBeforeLiteral)
 }
 
@@ -208,6 +215,7 @@ export function redactSecretText(text) {
   const matches = []
   let redacted = original
 
+  redacted = applyIndexedRedactions(redacted, collectLanguageSecretRedactions(redacted), matches)
   redacted = applyIndexedRedactions(redacted, collectContextualSecretRedactions(redacted), matches)
 
   for (const definition of CONTEXT_REDACTIONS) {
@@ -227,6 +235,7 @@ export function redactSecretText(text) {
     matches.push(makeMatch(SECRET_CATEGORIES.CARD_NUMBER, literal))
     return SECRET_SHIELD_REDACTION
   })
+  redacted = redacted.replace(/\[\[REDACTED\]\]/g, SECRET_SHIELD_REDACTION)
 
   return {
     text: redacted,
@@ -276,25 +285,28 @@ function secretDisclosureSignal(text) {
   const redacted = redactSecretText(text)
   if (!redacted.changed) return null
   const normalized = normalizeText(text)
+  const language = analyzeLanguageSecurity(text)
   if (
     !/\b(my|the)\b.{0,25}\b(otp|pin|password|passcode|cvv|cvc|verification code|security code|2fa code|two factor code|recovery code)\b/.test(
       normalized
-    )
+    ) &&
+    !language.securityConcepts.includes('SECRET_DISCLOSURE')
   ) {
     return null
   }
   return {
     signal: EARLY_PROTECTIVE_SIGNALS.SECRET_DISCLOSURE,
     categories: redacted.categories,
-    warning: "Don't share that code. Keep it private.",
+    warning: warningForSecurityConcept('SECRET_DISCLOSURE', language.primaryLanguage),
+    language,
   }
 }
 
-function warningForSignal(signal) {
+function warningForSignal(signal, language) {
   if (signal === RISK_SIGNALS.SAFE_ACCOUNT_TRANSFER) {
-    return "Don't move money to a so-called safe account. Verify through your bank's official channel."
+    return warningForSecurityConcept('SAFE_ACCOUNT_TRANSFER', language)
   }
-  return "Don't share that code. Keep it private."
+  return warningForSecurityConcept(signal, language)
 }
 
 export function detectEarlyProtectiveSignal(text, { itemId = null } = {}) {
@@ -312,19 +324,25 @@ export function detectEarlyProtectiveSignal(text, { itemId = null } = {}) {
   }
 
   const safeText = redactSecretText(raw).redacted
+  const language = analyzeLanguageSecurity(safeText)
   const turn = normalizeTurn({ speaker: 'USER', text: safeText }, 0)
   const findings = detectRiskSignals([turn])
   const highConfidenceFinding = findings.find(
     (finding) =>
       SECRET_SOLICITATION_SIGNALS.includes(finding.signal) || finding.signal === RISK_SIGNALS.SAFE_ACCOUNT_TRANSFER
   )
-  if (!highConfidenceFinding) return null
+  const languageConcept = language.securityConcepts.find(
+    (concept) => isSecretSolicitationConcept(concept) || concept === RISK_SIGNALS.SAFE_ACCOUNT_TRANSFER
+  )
+  if (!highConfidenceFinding && !languageConcept) return null
+  const signal = highConfidenceFinding?.signal || languageConcept
 
   return {
-    signal: highConfidenceFinding.signal,
+    signal,
     itemId,
     redactedText: safeText,
-    warning: warningForSignal(highConfidenceFinding.signal),
+    warning: warningForSignal(signal, language.primaryLanguage),
+    language,
     advisoryOnly: true,
   }
 }

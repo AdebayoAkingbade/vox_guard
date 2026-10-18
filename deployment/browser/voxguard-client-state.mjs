@@ -232,6 +232,69 @@ export function createToolResultTracker() {
   }
 }
 
+export function collectClientLanguageSecretRedactions(value) {
+  const source = String(value ?? '')
+  const redactions = []
+  const numericSecret = /\b[0-9][0-9\s-]{1,11}[0-9]\b/g
+  const recoverySecret = /\b[A-Z0-9][A-Z0-9-]{4,31}[A-Z0-9]\b/gi
+  const labels = [
+    {
+      category: 'OTP',
+      pattern:
+        /\b(?:otp|one[-\s]?time (?:password|passcode)|verification code|security code|login code|2fa code|two[-\s]?factor code|koodu otp|lambar otp|code wey dem send|koodu)\b/gi,
+    },
+    { category: 'PIN', pattern: /\b(?:pin|atm pin|personal identification number|pin mi|pin dina|pin m)\b/gi },
+    { category: 'PASSWORD', pattern: /\b(?:password|passcode|login password|online banking password|okwuntughe)\b/gi },
+    {
+      category: 'CVV',
+      pattern:
+        /\b(?:cvv|cvc|card security code|security code on (?:the )?card|three digits? on (?:the )?back|3 digits? on (?:the )?back)\b/gi,
+    },
+    { category: 'RECOVERY_CODE', pattern: /\b(?:recovery code|backup code|2fa recovery code)\b/gi, literalPattern: recoverySecret },
+  ]
+  const amountBefore = /\b(?:transfer|amount|balance|reference|transaction|reward|points?|year|account|naira|ngn)\b[^.!?\n]{0,35}$/i
+  const currencyAfter = /^\s*(?:naira|ngn|usd|dollars?|eur|euro|gbp|pounds?)\b/i
+  const association = /(?:^\s*(?:[:=,]\s*)?$|\b(?:is|was|na|be|sent|received|got|texted|came|arrived|from|to me|just|wey dem send|dem send|dina|mi|m)\b|[:=,])/i
+  const clearlyAmountOrReference = (start, end) => {
+    const before = source.slice(Math.max(0, start - 48), start)
+    const after = source.slice(end, end + 18)
+    const previous = source[start - 1] || ''
+    const next = source[end] || ''
+    return (
+      /\d/.test(previous) ||
+      /\d/.test(next) ||
+      (previous === ',' && /\d/.test(source[start - 2] || '')) ||
+      (next === ',' && /\d/.test(source[end + 1] || '')) ||
+      /[₦$€£]\s*$/.test(before) ||
+      currencyAfter.test(after) ||
+      amountBefore.test(before)
+    )
+  }
+
+  for (const definition of labels) {
+    definition.pattern.lastIndex = 0
+    let label
+    while ((label = definition.pattern.exec(source)) !== null) {
+      const windowStart = label.index + label[0].length
+      const windowText = source.slice(windowStart, windowStart + 90)
+      const literalPattern = definition.literalPattern || numericSecret
+      literalPattern.lastIndex = 0
+      let literal
+      while ((literal = literalPattern.exec(windowText)) !== null) {
+        const start = windowStart + literal.index
+        const end = start + literal[0].length
+        const contextBeforeLiteral = windowText.slice(0, literal.index)
+        if (contextBeforeLiteral.includes(CLIENT_SECRET_REDACTION)) continue
+        if (!association.test(contextBeforeLiteral)) continue
+        if (clearlyAmountOrReference(start, end)) continue
+        redactions.push({ start, end })
+        break
+      }
+    }
+  }
+  return redactions.sort((a, b) => a.start - b.start)
+}
+
 export function redactClientSecretText(value) {
   let text = String(value ?? '')
   const separator = String.raw`(?:\s+(?:that was sent is|that came is|is|was)\s*[:=,]?\s*|\s*[:=,]\s*|\s+)`
@@ -287,7 +350,9 @@ export function redactClientSecretText(value) {
         while ((literal = literalPattern.exec(windowText)) !== null) {
           const start = windowStart + literal.index
           const end = start + literal[0].length
-          if (!association.test(windowText.slice(0, literal.index))) continue
+          const contextBeforeLiteral = windowText.slice(0, literal.index)
+          if (contextBeforeLiteral.includes(CLIENT_SECRET_REDACTION)) continue
+          if (!association.test(contextBeforeLiteral)) continue
           if (clearlyAmountOrReference(source, start, end)) continue
           redactions.push({ start, end })
           break
@@ -296,7 +361,8 @@ export function redactClientSecretText(value) {
     }
     return redactions.sort((a, b) => a.start - b.start)
   }
-  const contextualRedactions = collectContextualRedactions(text)
+  const contextualRedactions = [...collectClientLanguageSecretRedactions(text), ...collectContextualRedactions(text)]
+    .sort((a, b) => a.start - b.start)
   let output = ''
   let cursor = 0
   for (const redaction of contextualRedactions) {
@@ -327,6 +393,7 @@ export function redactClientSecretText(value) {
     `$1$2${CLIENT_SECRET_REDACTION}$2`
   )
   text = text.replace(/\b(?:\d[ -]?){13,19}\b/g, CLIENT_SECRET_REDACTION)
+  text = text.replace(/\[\[REDACTED\]\]/g, CLIENT_SECRET_REDACTION)
   return text
 }
 
@@ -417,9 +484,22 @@ export function detectClientEarlyProtectiveSignal(text) {
     }
   }
 
+  const pidginSecret =
+    /\b(?:make i|make you|dem ask|dem say|e say|im say|tell am|give am|send am|read am)\b.{0,90}\b(?:otp|pin|password|passcode|cvv|cvc|verification code|security code|2fa code|recovery code)\b/.test(normalized) ||
+    /\b(?:so fun|fada masa|gwa ya|ki n so|ki o so)\b.{0,90}\b(?:otp|pin|password|passcode|cvv|cvc|koodu|lambar)\b/.test(normalized)
+  if (pidginSecret) {
+    const pidgin = /\b(?:make i|make you|dem|wey|dey|na|now now|tell am|give am)\b/.test(normalized)
+    return {
+      signal: 'SECRET_SOLICITATION',
+      warning: pidgin ? "No share that code. Keep am private." : "Don't share that code. Keep it private.",
+      redactedText: redactClientSecretText(raw),
+    }
+  }
+
   const safeAccount =
     /\b(transfer|move|send|wire)\b.{0,90}\b(safe|secure|protected)\b.{0,25}\baccount\b/.test(normalized) ||
-    /\b(safe|secure|protected)\b.{0,25}\baccount\b.{0,90}\b(transfer|move|send|wire)\b/.test(normalized)
+    /\b(safe|secure|protected)\b.{0,25}\baccount\b.{0,90}\b(transfer|move|send|wire)\b/.test(normalized) ||
+    /\b(?:now now|ngwa ngwa|kiakia|gaggawa)\b.{0,90}\b(?:safe|secure|protected)\b.{0,25}\baccount\b/.test(normalized)
   if (safeAccount) {
     return {
       signal: 'SAFE_ACCOUNT_TRANSFER',
@@ -478,6 +558,7 @@ ${deriveVoxGuardExecutionDisplay.toString()}
 ${deriveVoxGuardSecurityRenderState.toString()}
 ${safeVoxGuardErrorMessage.toString()}
 ${createToolResultTracker.toString()}
+${collectClientLanguageSecretRedactions.toString()}
 ${redactClientSecretText.toString()}
 ${redactClientPayload.toString()}
 ${safeDebugDetail.toString()}

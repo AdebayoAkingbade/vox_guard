@@ -496,6 +496,22 @@ test('Nues user-facing config is local while VoxGuard internal identifiers remai
   assert.equal(VOXGUARD_ACTION_TOOL_NAME, 'voxguard_action_candidate')
 })
 
+test('VoxGuard agent config does not add unsupported live language codes', () => {
+  const agent = readAgent('voxguard')
+  const input = agent.input || {}
+  const unsupported = ['yo', 'ha', 'ig', 'pidgin', 'pcm', 'ng']
+
+  assert.equal('language_codes' in input, false)
+  assert.equal('transcription_mode' in input, false)
+  assert.equal(typeof input.transcription_prompt, 'string')
+  assert.ok(input.transcription_prompt.includes('Nigerian Pidgin'))
+  assert.ok(input.transcription_prompt.includes('code-switching'))
+  assert.deepEqual(
+    (input.language_codes || []).filter((code) => unsupported.includes(String(code).toLowerCase())),
+    []
+  )
+})
+
 test('initial AssemblyAI agent-backed session.update uses only agent_id', () => {
   const frame = buildAssemblyAIInitialSessionUpdate({
     id: 'agent_existing_voxguard',

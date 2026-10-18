@@ -1,6 +1,7 @@
 import { assessConversation } from './assess.mjs'
 import { detectRiskSignals } from './detectors.mjs'
 import { assemblyAiUserTranscriptToTurn, toConversationTurns } from './normalize.mjs'
+import { aggregateLanguageSecurity } from '../language/index.mjs'
 
 export { assessConversation } from './assess.mjs'
 export { detectRiskSignals } from './detectors.mjs'
@@ -17,7 +18,8 @@ export function analyzeConversation(input) {
   const turns = toConversationTurns(input)
   const findings = detectRiskSignals(turns)
   const assessment = assessConversation(findings)
-  return { turns, findings, assessment }
+  const language = aggregateLanguageSecurity(turns)
+  return { turns, findings, assessment, language }
 }
 
 export class ConversationSentinel {
@@ -38,7 +40,8 @@ export class ConversationSentinel {
   analyze() {
     const findings = detectRiskSignals(this.#turns)
     const assessment = assessConversation(findings)
-    return { turns: [...this.#turns], findings, assessment }
+    const language = aggregateLanguageSecurity(this.#turns)
+    return { turns: [...this.#turns], findings, assessment, language }
   }
 
   reset() {
