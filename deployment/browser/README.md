@@ -1,15 +1,16 @@
 # Browser application
 
-**AMD inference: NOT CONNECTED. Live AMD work is paused.** No valid API key is
-available because registration is blocked. This release's primary verified demo
-is the offline deterministic capability/firewall/gateway flow, not live inference.
+**AMD Token Factory live smoke verified:** `DeepSeek-V4-Flash`, 2,764 ms,
+`CHALLENGE`, no permit or execution. See [live evidence](../../docs/AMD_LIVE_VERIFICATION.md).
+Start with `npm run start:amd`; the server loads only AMD settings from the private
+root `.env`. Its status is `CONFIGURED_UNVERIFIED` until its own first valid response.
 
 ## Verified local text-only failure demonstration
 
 Use the same browser application without initializing an AssemblyAI agent:
 
 ```sh
-env -u RADEON_API_KEY -u AMD_BASE_URL -u AMD_MODEL npm run start:amd
+env -u RADEON_API_KEY -u AMD_BASE_URL -u AMD_MODEL AMD_SKIP_ENV=1 npm run start:amd
 ```
 
 Open the printed localhost URL. The UI shows `NOT_CONFIGURED`; describe this as
@@ -17,9 +18,11 @@ Open the printed localhost URL. The UI shows `NOT_CONFIGURED`; describe this as
 `AMD_NOT_CONFIGURED` and `DENY`, keeps confirmation disabled and issues no permit
 or banking call. No provider request is made with configuration absent.
 
-This mode binds loopback, skips environment-file loading and disables the voice,
-agent-token and live session/execution endpoints. The preserved successful AMD
-response path has explicit mocked tests only. No fake success mode was added.
+Text-only mode binds loopback and disables voice, agent-token and live
+session/execution endpoints. `AMD_SKIP_ENV=1` above disables file loading.
+Normal text startup loads only AMD settings and never initializes AssemblyAI.
+The successful live smoke used the same intent service as the HTTP route;
+automated failure/security scenarios use explicit mocks. No fake success mode exists.
 
 See the [verified demo guide](../../docs/DEMO.md),
 [architecture](../../docs/ARCHITECTURE.md) and

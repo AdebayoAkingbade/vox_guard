@@ -9,7 +9,8 @@
   },
   "scripts": {
     "start": "node deployment/browser/server.mjs",
-    "start:amd": "AMD_DEMO_ONLY=1 node deployment/browser/server.mjs",
+    "start:amd": "node scripts/start-amd.mjs",
+    "smoke:amd": "node voxguard/demo/amd-smoke.mjs",
     "test": "node --test voxguard/risk/*.test.mjs voxguard/firewall/*.test.mjs voxguard/live/*.test.mjs voxguard/permit/*.test.mjs voxguard/shield/*.test.mjs voxguard/language/*.test.mjs voxguard/amd/*.test.mjs deployment/browser/*.test.mjs",
     "test:amd": "node --test voxguard/amd/*.test.mjs",
     "typecheck": "tsc --project jsconfig.amd.json",

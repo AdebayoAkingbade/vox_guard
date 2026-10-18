@@ -1,82 +1,75 @@
-# AMD adapter status — NOT CONNECTED
+# AMD Token Factory integration
 
-**Live AMD inference work is paused.** Radeon Cloud registration is blocked and
-no valid API key is available. No successful authenticated AMD model response,
-model quality, AMD GPU execution or live inference latency has been verified.
+**CONNECTED in the live smoke process on 2026-10-18 at 10:19:24 UTC.** A real
+authenticated request used `DeepSeek-V4-Flash`, returned NGN `500000` minor units
+to `David`, and reached the existing deterministic firewall: `CHALLENGE`.
+Measured completion latency was **2,764 ms**, including response validation.
+No permit, authentication, execution or money movement occurred.
 
-The adapter, review service, UI, CLI and 51 AMD tests are preserved. They are not
-being replaced with dummy credentials, canned inference or weaker controls.
-The app/CLI have no mock-success mode. Mocked test transports explicitly report
-`TEST_TRANSPORT` and `realInference: false`.
+## Configuration and commands
 
-## What has been verified
-
-- Missing backend configuration produces `AMD_NOT_CONFIGURED`; the existing
-  browser shows `NOT_CONFIGURED`, meaning AMD inference is **NOT CONNECTED**.
-- Extraction fails with security `DENY`, no permit, no authentication and no
-  execution. Confirmation remains disabled in the actual browser failure path.
-- Explicit mocked responses exercise strict intent parsing, independent
-  deterministic risk/policy evaluation and the separate human review control.
-- Mocked failures cover authentication errors, rate limits, invalid output,
-  network failure and a deadline over response headers/body.
-- The existing application starts in text-only loopback mode without reading
-  environment files or initializing/publishing an AssemblyAI agent.
-
-See the [verification record](../../docs/VERIFICATION.md) for exact test results
-and the distinction between observed local behavior and unverified live inference.
-
-## Preserved implementation
-
-| File | Implemented responsibility; live provider use remains unverified |
-| --- | --- |
-| `intent-extractor.mjs` | Server-side request construction, Secret Shield redaction, documented shared-host validation, 25-second deadline, bounded parsing, strict intent schema and safe errors. |
-| `intent-service.mjs` | Existing coordinator/firewall reused for policy-only reviews; current revision and risk history retained. No permit, gateway or bank dependency. |
-| `amd-integration.test.mjs` | 51 local tests using explicit provider mocks and local HTTP checks. |
-| `../../deployment/browser/amd-http.mjs` | Status, extraction and separate human confirmation dispatch. No execution operation. |
-| `../../deployment/browser/amd-client.mjs` | Existing-page text UI and safe status/results display. |
-| `../demo/amd-demo.mjs` | Preserved real-provider CLI. Its observed run failed with `AMD_NOT_CONFIGURED`; live use is paused. |
-
-The adapter requires server process variables `RADEON_API_KEY`, `AMD_BASE_URL`
-and `AMD_MODEL`. No defaults invent a key or model. Its currently accepted shared
-base URL is `https://developer.amd.com.cn/radeon/api/v1`, following the linked
-[AMD contest guide](https://github.com/AMD-DEV-CONTEST/Radeon-hackathon-2026-07/blob/main/Radeon-Cloud-User%20Guide/README.md).
-This records the code's configuration contract, not verified authenticated
-interoperability. No registration or live activation is requested in this work.
-
-## API evidence and limits
-
-- `GET /api/amd/status`: actual absent-configuration state is `NOT_CONFIGURED`.
-  Configured-but-unverified status would not prove connectivity.
-- `POST /api/amd/intent`: accepts acknowledged synthetic text and optional
-  `reviewId`. Returns the verified safe configuration failure today. Success
-  cases are tested only with explicit mocks. The endpoint cannot authenticate,
-  confirm, issue permits or execute.
-- `POST /api/amd/demo/confirm`: separate explicit human control, exercised with
-  mocked extraction. Policy `ALLOW` here still has no permit or banking path.
-
-Candidate fields are `intentType`, `amountMinor`, `currency`,
-`beneficiaryAlias`, `riskSignals` and `uncertain`; all are untrusted. The schema
-cannot express model confirmation or arbitrary approval fields. Deterministic
-risk evidence comes independently from redacted user text, not model risk labels.
-
-## Demonstrate only the verified unavailable state
+Keep `RADEON_API_KEY` in the private root `.env` or server environment. Never put
+it in browser code, command arguments, screenshots or a public environment file.
 
 ```sh
-env -u RADEON_API_KEY -u AMD_BASE_URL -u AMD_MODEL npm run start:amd
+npm run smoke:amd
+npm run start:amd
 ```
 
-Open the printed localhost URL and state **AMD inference: NOT CONNECTED**.
-Click Extract with AMD to show the safe error and disabled confirmation. Do not
-claim successful extraction from this view. Use the existing offline capability,
-firewall and permit demos for the security presentation; they require no AMD key.
+`environment.mjs` loads only `RADEON_API_KEY`, `AMD_BASE_URL` and `AMD_MODEL`;
+existing process settings win. It does not interpolate, write or log values, or
+load agent-specific files. Public defaults come from the
+[official API example](https://amd-aim.github.io/radeon-cloud-docs/guides/model-apis/):
+
+- Base URL: `https://developer.amd.com.cn/radeon/api/v1`
+- Model: `DeepSeek-V4-Flash`
+- Catalog: `GET /models`; inference: `POST /chat/completions`
+
+The smoke test checks that the requested model exists in the live catalog,
+sends exactly one completion per run, and asserts financial fields and security
+outcomes. It has no automatic retry or fallback. Earlier diagnostic attempts
+were rejected because AMD returned the backend model ID
+`self-dploy/DeepSeek-V4-Flash`. The adapter now accepts that exact observed
+mapping for `DeepSeek-V4-Flash`; other mismatched IDs remain rejected. The
+six-field intent schema and authorization boundary remain unchanged.
+
+The live catalog returned 16 identifiers; see [live evidence](../../docs/AMD_LIVE_VERIFICATION.md).
+Catalog availability alone never marks inference connected. A new app process
+starts `CONFIGURED_UNVERIFIED` until that process receives a valid completion.
+Explicit mocked test transports report `TEST_TRANSPORT` and `realInference: false`.
+
+## Trust boundary
+
+`intent-extractor.mjs` performs Secret Shield redaction, strict HTTPS host/path
+validation, no redirects, bounded parsing, a 25-second deadline, JSON-output
+requesting and strict response validation. Raw conversation/provider bodies are
+not logged. Only bounded response metadata is available for compatibility errors.
+
+`intent-service.mjs` passes validated but **untrusted** fields to the existing
+coordinator and firewall. Independent risk findings come from redacted user
+text, never only model labels. It does not import the permit issuer, session
+store, gateway or bank.
+
+- `GET /api/amd/status`: configuration and process-local connection status.
+- `POST /api/amd/intent`: acknowledged synthetic text and optional `reviewId`;
+  extracts a challenged/denied proposal, never confirms or executes.
+- `POST /api/amd/demo/confirm`: separate explicit human control bound to review
+  revision. Policy `ALLOW` here still cannot issue a permit or call a bank.
+
+`npm run start:amd` uses the existing page, binds loopback, and disables voice,
+agent-token and live-session/execution routes. It never publishes an AssemblyAI
+agent. The existing voice integration is unchanged.
+
+For an intentionally unconfigured demonstration that ignores the private file:
 
 ```sh
-npm run demo:live-capability
-npm run demo:firewall
-npm run demo:permit
+env -u RADEON_API_KEY -u AMD_BASE_URL -u AMD_MODEL AMD_SKIP_ENV=1 npm run start:amd
 ```
 
-Detailed steps and expected results are in the [demo guide](../../docs/DEMO.md).
-The [architecture](../../docs/ARCHITECTURE.md) documents the trust boundaries
-and limitations. Review the [public-release checklist](../../docs/PUBLIC_RELEASE_CHECKLIST.md)
-before selecting any files or screenshots for publication.
+## Verification limits
+
+The full suite passes 330 tests: original 269 plus 61 AMD tests. Automated AMD
+responses/failures are explicitly mocked. Only the normal synthetic extraction
+has live AMD evidence; scam, correction and injection outcomes have local
+deterministic/mock coverage. No live voice, real banking, GPU benchmark or
+exhaustive attack-resistance claim is established.

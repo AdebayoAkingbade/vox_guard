@@ -1,9 +1,10 @@
 # VoxGuard — Voice Action Firewall for Financial AI
 
-**AMD inference: NOT CONNECTED. Live AMD integration work is paused.**
-Radeon Cloud registration is blocked and no valid API key is available. No
-successful authenticated AMD inference has been verified. Provider tests use
-explicit mocks; they are not evidence of AMD model quality or GPU execution.
+**AMD Token Factory: live inference verified on 2026-10-18.** The server-only
+smoke test used `DeepSeek-V4-Flash`, extracted the synthetic NGN 5,000 transfer
+to David in **2,764 ms**, and passed it to existing policy, which returned
+`CHALLENGE`. No permit, authentication or execution was granted. This is one
+successful request measurement, not a performance benchmark or a GPU attestation.
 
 VoxGuard separates an untrusted financial action proposal from deterministic
 policy and controlled execution. The repository builds on the AssemblyAI
@@ -42,9 +43,8 @@ flowchart LR
     G --> B[Synthetic bank]
 ```
 
-The preserved AMD text-review path uses the coordinator and firewall but has no
-permit issuer, gateway or bank connection. Its live provider remains **NOT
-CONNECTED**. See [architecture and trust boundaries](docs/ARCHITECTURE.md).
+The AMD text-review path uses the coordinator and firewall but has no permit
+issuer, gateway or bank connection. See [architecture and trust boundaries](docs/ARCHITECTURE.md).
 
 ## Run the verified offline demonstration
 
@@ -71,19 +71,39 @@ local display helper for its `Decision` line; use the capability demo and tests
 for actual firewall/gateway evidence. Yoruba, Hausa and Igbo fixtures remain
 `REVIEW_REQUIRED`; Nigerian Pidgin coverage is seeded rather than complete.
 
+## Run the live AMD text demonstration
+
+Keep `RADEON_API_KEY` in the private root `.env` or server environment. The
+server-only loader selects only AMD settings and never writes the file. The
+[official Token Factory example](https://amd-aim.github.io/radeon-cloud-docs/guides/model-apis/)
+supplies the public defaults `AMD_BASE_URL=https://developer.amd.com.cn/radeon/api/v1`
+and `AMD_MODEL=DeepSeek-V4-Flash`; explicit server settings override defaults.
+
+```sh
+npm run smoke:amd
+npm run start:amd
+```
+
+The smoke test checks the live model catalog and sends exactly one synthetic
+completion per run, with no automatic retries or model fallback. It asserts
+the extracted financial fields, `CHALLENGE` and no execution. The text-only
+application reuses the existing page and `POST /api/amd/intent`. A newly started
+server reports `CONFIGURED_UNVERIFIED` until its own first successful inference;
+the CLI's success is not copied into that server's connection state.
+
 ## Show the AMD unavailable state
 
 In a POSIX shell, explicitly remove provider configuration for this one process:
 
 ```sh
-env -u RADEON_API_KEY -u AMD_BASE_URL -u AMD_MODEL npm run start:amd
+env -u RADEON_API_KEY -u AMD_BASE_URL -u AMD_MODEL AMD_SKIP_ENV=1 npm run start:amd
 ```
 
 Open the printed localhost URL. This is the existing application in loopback
 text-only mode. Its runtime label `NOT_CONFIGURED` means AMD inference is **NOT
 CONNECTED**. Click **Extract with AMD** to show the verified configuration-error
 path. Confirmation stays disabled; no provider request, permit or bank call is
-made. There is no successful AMD extraction demo available in this release.
+made. This intentionally offline view is separate from the verified live smoke test.
 
 Do not use `npm start`, the IDE's `voice-agent-browser` launch configuration,
 `npm run publish`, `npm run phone` or the Render blueprint for this offline
@@ -101,8 +121,8 @@ npm run typecheck
 npm run build
 ```
 
-Last full run: **320 passed, 0 failed, 0 skipped**, comprising the original
-269 tests and 51 AMD tests. The full run blocked environment-file content reads;
+Last full run: **330 passed, 0 failed, 0 skipped**, comprising the original
+269 tests and 61 AMD tests. The full run blocked environment-file content reads;
 two existing configuration tests otherwise invoke the agent-specific loader.
 The AMD HTTP test needs loopback binding permission in restricted environments.
 The AMD suite uses mocked provider responses and failures, not live inference.
@@ -117,7 +137,7 @@ browser JavaScript; the application has no compiled bundle.
 - [Verified demo instructions](docs/DEMO.md)
 - [Verification record](docs/VERIFICATION.md)
 - [Public-release checklist](docs/PUBLIC_RELEASE_CHECKLIST.md)
-- [Paused AMD adapter status](voxguard/amd/README.md)
+- [AMD adapter and smoke-test status](voxguard/amd/README.md)
 - [Browser modes](deployment/browser/README.md)
 
 Public-release review remains pending, including license/attribution and Git

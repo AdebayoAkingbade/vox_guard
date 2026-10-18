@@ -10,5 +10,5 @@
     "lib": ["ES2022", "DOM"],
     "types": ["node"]
   },
-  "include": ["voxguard/amd/intent-extractor.mjs", "voxguard/amd/intent-service.mjs", "deployment/browser/amd-http.mjs"]
+  "include": ["voxguard/amd/environment.mjs", "voxguard/amd/intent-extractor.mjs", "voxguard/amd/intent-service.mjs", "deployment/browser/amd-http.mjs"]
 }

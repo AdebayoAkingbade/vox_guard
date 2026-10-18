@@ -1,6 +1,6 @@
 // @ts-check
-// Server only. Radeon API documentation:
-// https://github.com/AMD-DEV-CONTEST/Radeon-hackathon-2026-07/tree/main/Radeon-Cloud-User%20Guide
+// Server only. Official Token Factory API documentation:
+// https://amd-aim.github.io/radeon-cloud-docs/guides/model-apis/
 import { redactSecretText } from '../shield/index.mjs'
 import { RISK_SIGNALS } from '../risk/taxonomy.mjs'
 
@@ -23,6 +23,7 @@ export class AmdError extends Error {
     this.status = status
     this.reviewId = /** @type {string|null} */ (null)
     this.revision = /** @type {number|null} */ (null)
+    this.responseDiagnostics = /** @type {{model: string|null, modelMatchesRequested: boolean, finishReason: string|null, hasContent: boolean, hasToolCalls: boolean}|null} */ (null)
   }
 }
 
@@ -108,6 +109,31 @@ export function createAmdIntentExtractor({ env, fetchImpl = fetch, timeoutMs = 2
   const realTransport = fetchImpl === fetch
   let lastSuccessAt = /** @type {string|null} */ (null)
   return {
+    // Catalog access does not mark inference CONNECTED. No conversation is sent.
+    async models() {
+      const { apiKey, endpoint } = configuration(env)
+      try {
+        const response = await fetchImpl(endpoint.replace(/chat\/completions$/, 'models'), {
+          method: 'GET', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+          headers: { Authorization: `Bearer ${apiKey}` },
+        })
+        if (!response.ok) {
+          await response.body?.cancel()
+          const code = response.status === 401 || response.status === 403 ? 'AMD_AUTH_FAILED'
+            : response.status === 429 ? 'AMD_RATE_LIMITED' : 'AMD_UNAVAILABLE'
+          throw new AmdError(code, 'AMD model catalog is unavailable. Nothing was authorized.')
+        }
+        const payload = await boundedJson(response)
+        if (!Array.isArray(payload?.data) || !payload.data.length || payload.data.length > 256 ||
+            !payload.data.every((/** @type {{id?: unknown}|null} */ item) => typeof item?.id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(item.id))) {
+          throw new AmdError('AMD_INVALID_RESPONSE', 'AMD returned an invalid model catalog.')
+        }
+        return /** @type {string[]} */ (payload.data.map((/** @type {{id: string}} */ item) => item.id))
+      } catch (error) {
+        if (error instanceof AmdError) throw error
+        throw new AmdError('AMD_UNAVAILABLE', 'AMD model catalog could not be reached. Nothing was authorized.')
+      }
+    },
     status() {
       try {
         const { model } = configuration(env)
@@ -139,6 +165,7 @@ export function createAmdIntentExtractor({ env, fetchImpl = fetch, timeoutMs = 2
             method: 'POST', redirect: 'error', signal: controller.signal,
             headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ model, stream: false, temperature: 0, max_tokens: 2048,
+              response_format: { type: 'json_object' },
               messages: [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: safeText }] }),
           })
           if (!response.ok) {
@@ -149,21 +176,34 @@ export function createAmdIntentExtractor({ env, fetchImpl = fetch, timeoutMs = 2
           }
           const payload = await boundedJson(response)
           const choice = payload?.choices?.[0]
-          if ((payload.model && payload.model !== model) || (choice?.finish_reason && choice.finish_reason !== 'stop') ||
+          // The authenticated shared endpoint returned this exact backend ID
+          // for the documented DeepSeek-V4-Flash catalog ID on 2026-10-18.
+          // Accept only that observed mapping, never arbitrary prefix stripping.
+          const modelMatches = !payload.model || payload.model === model ||
+            (model === 'DeepSeek-V4-Flash' && payload.model === 'self-dploy/DeepSeek-V4-Flash')
+          if (!modelMatches || (choice?.finish_reason && choice.finish_reason !== 'stop') ||
               choice?.message?.tool_calls || typeof choice?.message?.content !== 'string') {
-            throw new AmdError('AMD_INVALID_RESPONSE', 'AMD returned an incomplete or unexpected response.')
+            const error = new AmdError('AMD_INVALID_RESPONSE', 'AMD returned an incomplete or unexpected response.')
+            // Metadata only; never include content, reasoning, headers or keys.
+            const returnedModel = typeof payload?.model === 'string' &&
+              /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(payload.model) && !payload.model.includes(apiKey)
+              ? payload.model : null
+            error.responseDiagnostics = { model: returnedModel, modelMatchesRequested: payload?.model === model,
+              finishReason: ['stop', 'length', 'tool_calls', 'content_filter'].includes(choice?.finish_reason) ? choice.finish_reason : null,
+              hasContent: typeof choice?.message?.content === 'string', hasToolCalls: Boolean(choice?.message?.tool_calls) }
+            throw error
           }
           let candidate
           try { candidate = JSON.parse(choice.message.content) } catch {
             throw new AmdError('AMD_INVALID_RESPONSE', 'AMD did not return a JSON intent proposal.')
           }
-          return validateAmdIntent(candidate)
+          return { intent: validateAmdIntent(candidate), responseModel: typeof payload.model === 'string' ? payload.model : null }
         }
         const started = Date.now()
-        const intent = /** @type {Intent} */ (await Promise.race([request(), deadline]))
+        const { intent, responseModel } = await Promise.race([request(), deadline])
         connection = realTransport ? 'CONNECTED' : 'TEST_TRANSPORT'
         lastSuccessAt = new Date().toISOString()
-        return { intent, safeText, inference: { provider: AMD_PROVIDER, model, realInference: realTransport, latencyMs: Date.now() - started } }
+        return { intent, safeText, inference: { provider: AMD_PROVIDER, model, responseModel, realInference: realTransport, latencyMs: Date.now() - started } }
       } catch (error) {
         connection = 'ERROR'
         if (error instanceof AmdError) throw error

@@ -17,7 +17,8 @@ import { handleAmdRequest } from './amd-http.mjs'
 import { amdClientSource } from './amd-client.mjs'
 
 // Same application, without booting or publishing a voice agent. This mode
-// takes credentials from the process environment and never reads .env.
+// takes credentials from the process environment; scripts/start-amd.mjs loads
+// only the AMD settings from .env without initializing the voice integration.
 const AMD_DEMO_ONLY = process.env.AMD_DEMO_ONLY === '1'
 if (!AMD_DEMO_ONLY) {
   loadEnv()

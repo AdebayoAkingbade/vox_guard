@@ -1,11 +1,11 @@
 # Application entry points
 
-**AMD inference: NOT CONNECTED. Live AMD integration is paused.** No valid
-Radeon API key is available because registration is blocked.
+**AMD Token Factory live smoke verified:** `DeepSeek-V4-Flash`, 2,764 ms,
+policy `CHALLENGE`, no permit or execution. See [live evidence](../docs/AMD_LIVE_VERIFICATION.md).
 
 | Entry point | Existing command | Release evidence |
 | --- | --- | --- |
-| [Browser text-only mode](browser/README.md) | `npm run start:amd` | Existing page starts without AssemblyAI initialization; absent provider configuration safely denies extraction. No real AMD success is verified. |
+| [Browser text-only mode](browser/README.md) | `npm run start:amd` | Existing page starts without AssemblyAI initialization; same intent service passed a real AMD smoke. Absent provider configuration safely denies extraction. |
 | Browser voice mode | `npm start` | Preserved code/configuration; current live voice service was not verified in this release preparation. |
 | [Telephony](telephony/README.md) | `npm run phone` | Inherited setup utility; current live calling was not verified. It performs external writes and is outside the demo. |
 
