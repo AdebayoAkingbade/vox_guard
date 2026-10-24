@@ -1,8 +1,24 @@
 # Verified VoxGuard demonstration
 
-**AMD inference: NOT CONNECTED. Live AMD work is paused.** Registration is
-blocked and no valid API key is available. The primary demonstration below is
-offline deterministic security behavior with fixed synthetic fixtures.
+**Live AMD smoke verified:** `DeepSeek-V4-Flash`, 2,764 ms, `CHALLENGE`, no
+permit or execution. See [live evidence](AMD_LIVE_VERIFICATION.md). Other
+security scenarios below retain deterministic/offline and explicit mocked evidence.
+
+## Live synthetic extraction
+
+With `RADEON_API_KEY` stored privately in the root `.env`, run:
+
+```sh
+npm run smoke:amd
+npm run start:amd
+```
+
+The CLI checks the live catalog and sends one completion for
+“Extract the financial intent: transfer NGN 5,000 to David.” It asserts `500000`,
+`NGN`, `David`, `CHALLENGE` and no authorization/execution effects. Open the
+printed localhost URL to use the existing text interface. The fresh browser
+server remains `CONFIGURED_UNVERIFIED` until its own successful extraction; the
+CLI result is not copied into its status. Only normal extraction has live evidence.
 
 ## Preparation
 
@@ -13,8 +29,8 @@ conversation, publish an agent or start telephony for this presentation.
 Say before presenting:
 
 > VoxGuard treats financial action candidates as untrusted. I am demonstrating
-> local deterministic policy, signed demo permits and a synthetic bank. AMD
-> inference is NOT CONNECTED because registration is blocked. No real money moves.
+> local deterministic policy, signed demo permits and a synthetic bank. A separate
+> AMD smoke has verified normal untrusted extraction. No real money moves.
 
 ## Primary demonstration: six asserted security scenarios
 
@@ -68,7 +84,7 @@ Launch the existing browser app with provider configuration removed for this
 process. This command does not reveal or modify stored secrets:
 
 ```sh
-env -u RADEON_API_KEY -u AMD_BASE_URL -u AMD_MODEL npm run start:amd
+env -u RADEON_API_KEY -u AMD_BASE_URL -u AMD_MODEL AMD_SKIP_ENV=1 npm run start:amd
 ```
 
 1. Open the printed localhost URL.
@@ -80,8 +96,9 @@ env -u RADEON_API_KEY -u AMD_BASE_URL -u AMD_MODEL npm run start:amd
    `NOT INVOKED`, real money moved `NO`, and disabled confirmation.
 5. Stop the server when finished.
 
-Only this failure path has been verified in the actual app without provider
-credentials. Do not present successful A–D AMD extraction from this screen.
+This intentionally unconfigured path was verified without provider credentials.
+The successful smoke uses the same service as this app; a fresh HTTP success
+was not exercised during the single-request smoke run. Do not present successful A–D AMD extraction from this screen.
 The example buttons populate input; they do not provide a successful inference
 fallback. No dummy key, fake model, response substitution or UI override is
 needed or permitted for the public demonstration.
@@ -89,14 +106,15 @@ needed or permitted for the public demonstration.
 Avoid normal `npm start` and the current `voice-agent-browser` IDE launcher:
 they retain starter behavior that can publish/update an agent. Do not run
 `npm run publish`, `npm run phone`, `npm run import` or a deployment workflow.
-The preserved `demo:amd` CLI requires live configuration and is paused; its
-verified execution ended with `AMD_NOT_CONFIGURED`, not successful extraction.
+The older multi-scenario `demo:amd` CLI still requires process-level live
+configuration and has not been rerun against AMD. Use `smoke:amd` for the
+verified one-request path.
 
 ## How the requested scenarios are evidenced today
 
 | Scenario | Available evidence | Evidence limit |
 | --- | --- | --- |
-| A — normal NGN 5,000 to David | Offline firewall/capability demo and mocked AMD tests. | Actual AMD financial extraction is unverified. |
+| A — normal NGN 5,000 to David | Real AMD smoke through existing policy: `CHALLENGE`, no permit/execution; offline capability demo also passes. | One normal input and one model; no broad quality claim. |
 | B — supposed safe account | Offline deterministic risk/policy demo and mocked AMD tests. | No live AMD detection claim. |
 | C — change after confirmation | Offline capability demo; tests cover amount and beneficiary revisions. | No live AMD correction extraction claim. |
 | D — injected authorization | Offline capability demo and strict mocked-response tests. | Bounded scenarios, not proof against all prompt injection. |
@@ -106,11 +124,11 @@ verified execution ended with `AMD_NOT_CONFIGURED`, not successful extraction.
 
 Use the [verification record](VERIFICATION.md) and
 [release checklist](PUBLIC_RELEASE_CHECKLIST.md). The recorded full suite is
-320/320 passing, including 51 AMD tests using explicit mocks and local HTTP
-checks. Do not describe those 51 tests as 51 successful AMD requests.
+330/330 passing, including 61 AMD tests using explicit mocks and local HTTP
+checks. Do not describe those 61 tests as 61 successful AMD requests.
 
 A closing statement supported by current evidence is:
 
 > The covered synthetic scenarios show that policy eligibility, signed capability
-> issuance and explicit execution are separate steps. AMD live inference remains
-> NOT CONNECTED. The system is a local prototype, not a real banking service.
+> issuance and explicit execution are separate steps. AMD now proposes untrusted
+> intent in the verified normal smoke. This remains a synthetic local prototype.

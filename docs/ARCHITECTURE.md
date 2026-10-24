@@ -2,10 +2,9 @@
 
 Release evidence date: 2026-10-18 (WAT).
 
-**AMD inference: NOT CONNECTED. Live work is paused because Radeon Cloud
-registration is blocked and no valid API key is available.** The preserved
-adapter has been exercised with mocked transports and configuration failures;
-there is no verified successful authenticated AMD response.
+**AMD Token Factory live smoke verified:** `DeepSeek-V4-Flash` returned a
+validated synthetic proposal in 2,764 ms on 2026-10-18. Existing policy returned
+`CHALLENGE`; no permit or execution occurred. See [live evidence](AMD_LIVE_VERIFICATION.md).
 
 ## Existing financial action path
 
@@ -66,18 +65,21 @@ demo controls, not a claim of durable exactly-once financial execution.
 | Permit `READY` | A server-held demo capability exists; a separate execution request is still required. |
 | Gateway `ACCEPTED` | The controlled synthetic operation ran; no real money moved. |
 
-## Preserved AMD text-review path — NOT CONNECTED
+## AMD text-review path
 
 ```mermaid
 flowchart LR
     T[Synthetic text] --> S[Secret Shield]
-    S --> A[AMD adapter: NOT CONNECTED]
-    A -->|Verified current failure| E[Safe error: DENY, no permit, no execution]
+    S --> A[Server-only AMD Token Factory adapter]
+    A --> U[Validated but untrusted intent]
+    U --> F[Existing deterministic coordinator and firewall]
+    A -->|Provider or validation error| E[Safe error: DENY, no execution]
+    F --> P[Policy-only review: no permit issuer or bank connection]
 ```
 
-Code also defines a successful-response path, tested only with explicit mocks:
-validated untrusted candidate → existing coordinator/risk analysis → existing
-firewall. That is an implemented code path, not verified live AMD inference.
+The server-only smoke exercised the successful-response path with real AMD
+inference: validated untrusted candidate → existing coordinator/risk analysis →
+existing firewall. Automated security/error scenarios use explicit provider mocks.
 
 The adapter is in `voxguard/amd/intent-extractor.mjs`; policy-only review state
 is in `voxguard/amd/intent-service.mjs`; dispatch is in
@@ -100,15 +102,17 @@ have no mock-success mode; test-only transports report `TEST_TRANSPORT` and
 `realInference: false`.
 
 The server adapter contains configuration validation, a 25-second deadline,
-bounded response parsing, strict intent validation and sanitized errors. Those
-controls have mocked test coverage. Model availability, extraction quality,
-authenticated endpoint interoperability and AMD hardware performance remain
-unverified. No live configuration steps are part of this paused release work.
+bounded response parsing, strict intent validation and sanitized errors. The
+normal synthetic transfer passed real inference; general extraction quality and
+AMD hardware performance remain unverified. The adapter accepts the exact observed
+`self-dploy/DeepSeek-V4-Flash` response ID for the documented `DeepSeek-V4-Flash`
+catalog model; arbitrary response-model mismatches still fail closed.
 
 ## Browser modes and external effects
 
 `npm run start:amd` selects text-only mode in the existing server. It binds
-loopback, skips environment-file loading and AssemblyAI initialization, and
+loopback, loads only AMD settings from the private root `.env` through a server-only
+bootstrap, skips AssemblyAI initialization, and
 disables voice/session/execution endpoints. New AMD routes enforce local-host
 and origin checks, JSON input, size limits and a POST rate limit. These local
 controls do not constitute a public authenticated service.
@@ -138,7 +142,8 @@ demonstration and have not been run for this documentation pass.
   language coverage. Yoruba, Hausa and Igbo fixtures require native review.
 - Browser checks exercised the actual local missing-configuration failure and
   explicitly mocked UI success cases. They did not establish current live voice,
-  telephony or AMD availability. Local timing fixtures are not AMD/GPU benchmarks.
+  telephony operation. The separate live smoke establishes one successful AMD
+  request; local timing fixtures are not AMD/GPU benchmarks.
 
 See [verification](VERIFICATION.md), [demo instructions](DEMO.md) and the
 [public-release checklist](PUBLIC_RELEASE_CHECKLIST.md).

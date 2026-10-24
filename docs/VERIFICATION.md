@@ -3,25 +3,27 @@
 Evidence recorded on 2026-10-18 (WAT) during the repository audit/integration
 session. Documentation preparation preserves the implementation and tests.
 
-**AMD inference: NOT CONNECTED. Live integration is paused.** The owner reports
-Radeon Cloud registration is blocked; no valid API key is available. No
-successful authenticated AMD inference was verified and no AMD hardware/GPU
-execution evidence was collected. This record is local evidence, not an
-independent security audit or certification.
+**AMD Token Factory live smoke now verified.** The initial registration/configuration
+blocker was resolved by a privately supplied API key. At 10:19:24 UTC, the real
+`DeepSeek-V4-Flash` request succeeded in 2,764 ms and reached policy `CHALLENGE`
+without a permit, authentication or execution. See [live evidence](AMD_LIVE_VERIFICATION.md).
+No GPU hardware attestation, independent security audit or certification is claimed.
 
 ## Completed checks
 
 | Check | Actual result | Scope/limits |
 | --- | --- | --- |
 | Original test baseline | 269 passed; 0 failed; 0 skipped. | Existing security, live-state and browser contracts; no live provider inference. |
-| Final full suite | **320 passed; 0 failed; 0 skipped; 0 cancelled; 0 todo.** | Original 269 plus 51 AMD tests. Run through `npm test` with an in-memory environment-file read guard. |
-| AMD suite | **51 passed; 0 failed; 0 skipped.** | Mocked responses/failures, strict contracts, policy-only reviews and local HTTP integration. No authenticated AMD calls. |
+| Final full suite | **330 passed; 0 failed; 0 skipped; 0 cancelled; 0 todo.** | Original 269 plus 61 AMD tests. Final run used the package test globs with explicit TAP reporting and an environment-file read guard. |
+| AMD suite | **61 passed as part of the full suite; 0 failed; 0 skipped.** | Mocked responses/failures, strict contracts, policy-only reviews and local HTTP integration. No authenticated AMD calls. |
 | `npm run typecheck` | Exit 0. | New adapter, review service and AMD HTTP handler; not all legacy JavaScript. |
-| `npm run build` | Exit 0: 63 ESM files and generated browser JavaScript validated. | Syntax/generation validation; no bundler, deployment or emitted production artifact. |
+| `npm run build` | Exit 0: 67 ESM files and generated browser JavaScript validated. | Syntax/generation validation; no bundler, deployment or emitted production artifact. |
 | `git diff --check` | Passed. | Whitespace check, not a secret/history scan. |
 | Actual browser missing-configuration path | Passed; no browser JavaScript errors. | Existing app starts text-only, displays `NOT_CONFIGURED`, and extraction returns safe `DENY` with confirmation disabled. |
 | UI success-path QA | Passed; no browser JavaScript errors. | Explicitly mocked test transport: challenge, separate policy confirmation, corrected-scope challenge, safe-account denial and injection without bypass. Not real AMD inference. |
-| Real-provider CLI attempt | Exit 1, `AMD_NOT_CONFIGURED`. | Configuration failure before any inference request; not evidence of AMD service availability. |
+| Initial real-provider CLI attempt | Exit 1, `AMD_NOT_CONFIGURED`. | Historical configuration failure before an inference request. |
+| Current `npm run smoke:amd` | Exit 0, `CONNECTED`, real inference, 2,764 ms, `CHALLENGE`, no permit or execution. | One successful synthetic request through the existing review service; see the live evidence record for preceding rejected compatibility attempts. |
+| Current text-only startup | HTTP 200 status, model `DeepSeek-V4-Flash`, `CONFIGURED_UNVERIFIED`; `/agent` and `/token` return 503. | AMD settings privately loaded; this new process has not sent its own completion. |
 
 The HTTP integration check also covers disabled voice/session routes in text-only
 mode, nonlocal-origin/Host rejection, JSON requirements, oversized/malformed
@@ -53,8 +55,9 @@ does not establish all displayed security properties.
 
 ## Not established
 
-- Successful authenticated AMD chat completion, current model availability,
-  structured-output compatibility, model quality or live model latency.
+- General model quality, broad structured-output reliability or a live latency
+  distribution. One model, one normal synthetic completion and the live catalog
+  are verified in the linked evidence record.
 - AMD GPU execution, ROCm deployment, GPU benchmarking or an AMD-accelerated
   end-to-end demonstration.
 - Current live microphone/AssemblyAI operation or Twilio telephony for this
