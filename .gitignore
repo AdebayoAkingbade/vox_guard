@@ -12,3 +12,6 @@ agents/*.env.*
 .DS_Store
 coverage/
 recordings/
+.next/
+next-env.d.ts
+*.tsbuildinfo

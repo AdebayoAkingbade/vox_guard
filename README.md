@@ -46,11 +46,27 @@ flowchart LR
 The AMD text-review path uses the coordinator and firewall but has no permit
 issuer, gateway or bank connection. See [architecture and trust boundaries](docs/ARCHITECTURE.md).
 
+## Run the web app
+
+Requires Node 22.18 or newer. The app is Next.js and TypeScript.
+
+```sh
+npm ci
+npm run dev
+```
+
+- `/` is the scam check. Paste a suspicious message and get a plain warning. It
+  needs no API key and stores nothing. It only recognises known patterns, so
+  "no warning signs" does not mean a message is safe.
+- `/console` is the voice console and AMD text demo.
+
+For production use `npm run build`, then `npm start`. Both bind to localhost.
+Sessions and rate limits are held in memory, so run one instance. TypeScript
+`strict` mode is off for now.
+
 ## Run the verified offline demonstration
 
-The runtime has no third-party dependencies. `package.json` declares Node 18+;
-verification was performed using Node 26.0.0. Development-only TypeScript and
-Node type packages are locked in `package-lock.json`.
+These scripts run directly on Node, without a build.
 
 ```sh
 npm run demo:live-capability
@@ -96,7 +112,7 @@ the CLI's success is not copied into that server's connection state.
 In a POSIX shell, explicitly remove provider configuration for this one process:
 
 ```sh
-env -u RADEON_API_KEY -u AMD_BASE_URL -u AMD_MODEL AMD_SKIP_ENV=1 npm run start:amd
+RADEON_API_KEY= npm run start:amd
 ```
 
 Open the printed localhost URL. This is the existing application in loopback

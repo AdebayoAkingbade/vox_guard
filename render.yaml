@@ -3,9 +3,14 @@ services:
     name: voice-agent
     runtime: node
     plan: free
-    buildCommand: 'true'
-    startCommand: npm start
+    buildCommand: npm ci && npm run build
+    startCommand: npx next start -H 0.0.0.0 -p $PORT
     envVars:
+      # Your public hostname, e.g. voice-agent.onrender.com. Without it the voice
+      # and AMD routes answer local requests only. With it, anyone who opens the
+      # page can start calls billed to your key, so add sign-in first.
+      - key: VOXGUARD_ALLOWED_HOSTS
+        sync: false
       # sync: false is what makes Render prompt for a value during Blueprint
       # creation. Everything below with a literal value is set for you and can
       # be changed afterwards under Environment on the service.

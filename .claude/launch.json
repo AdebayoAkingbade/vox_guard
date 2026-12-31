@@ -4,7 +4,7 @@
     {
       "name": "voice-agent-browser",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["start"],
+      "runtimeArgs": ["run", "dev"],
       "port": 3000
     }
   ]

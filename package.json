@@ -5,28 +5,36 @@
   "type": "module",
   "description": "Voice agents on the AssemblyAI Voice Agent API: one JSON file, a browser tab or a phone number",
   "engines": {
-    "node": ">=18"
+    "node": ">=22.18"
   },
   "scripts": {
-    "start": "node deployment/browser/server.mjs",
-    "start:amd": "node scripts/start-amd.mjs",
-    "smoke:amd": "node voxguard/demo/amd-smoke.mjs",
-    "test": "node --test voxguard/risk/*.test.mjs voxguard/firewall/*.test.mjs voxguard/live/*.test.mjs voxguard/permit/*.test.mjs voxguard/shield/*.test.mjs voxguard/language/*.test.mjs voxguard/amd/*.test.mjs deployment/browser/*.test.mjs",
-    "test:amd": "node --test voxguard/amd/*.test.mjs",
-    "typecheck": "tsc --project jsconfig.amd.json",
-    "build": "node scripts/check-build.mjs",
-    "demo:amd": "node voxguard/demo/amd-demo.mjs",
-    "demo:firewall": "node voxguard/demo/firewall-demo.mjs",
-    "demo:permit": "node voxguard/demo/permit-gateway-demo.mjs",
-    "demo:live-capability": "node voxguard/demo/live-capability-demo.mjs",
-    "demo:milestone7": "node voxguard/demo/milestone7-demo.mjs",
-    "demo:multilingual": "node voxguard/demo/multilingual-demo.mjs",
-    "publish": "node publish.mjs",
-    "import": "node import.mjs",
-    "phone": "node deployment/telephony/connect.mjs"
+    "start": "next start -H 127.0.0.1",
+    "smoke:amd": "node voxguard/demo/amd-smoke.ts",
+    "test": "node --test \"voxguard/**/*.test.ts\" \"lib/**/*.test.ts\"",
+    "test:amd": "node --test \"voxguard/amd/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "build": "next build",
+    "demo:amd": "node voxguard/demo/amd-demo.ts",
+    "demo:firewall": "node voxguard/demo/firewall-demo.ts",
+    "demo:permit": "node voxguard/demo/permit-gateway-demo.ts",
+    "demo:live-capability": "node voxguard/demo/live-capability-demo.ts",
+    "demo:milestone7": "node voxguard/demo/milestone7-demo.ts",
+    "demo:multilingual": "node voxguard/demo/multilingual-demo.ts",
+    "publish": "node scripts/publish.ts",
+    "import": "node scripts/import.ts",
+    "phone": "node deployment/telephony/connect.ts",
+    "dev": "next dev -H 127.0.0.1",
+    "start:amd": "AMD_DEMO_ONLY=1 next dev -H 127.0.0.1"
   },
   "devDependencies": {
-    "@types/node": "^22.20.5",
-    "typescript": "^6.0.3"
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }
