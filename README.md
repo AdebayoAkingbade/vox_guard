@@ -167,3 +167,10 @@ Based on the [AssemblyAI JavaScript voice-agent starter](https://github.com/Asse
 Agent configurations and inherited browser/telephony utilities remain in the
 repository. Their presence is not a claim that every external integration was
 configured or live-tested for this release.
+
+## Sign-in
+
+Set `VOXGUARD_PASSWORD` (at least 12 characters) to require sign-in for the
+voice console and every route that spends your API keys. Without it, only local
+requests work, and a deployment stays closed. A session lasts 8 hours; changing
+the password ends all sessions. The scam check page stays public.

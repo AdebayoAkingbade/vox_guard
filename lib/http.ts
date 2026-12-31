@@ -1,6 +1,8 @@
 // Guards shared by the route handlers. The app is meant to run on the local
 // machine (`-H 127.0.0.1`); VOXGUARD_ALLOWED_HOSTS adds hosts for a deployment.
 
+import { hasAccess } from './auth.ts'
+
 export function json(body: unknown, status = 200): Response {
   return Response.json(body, {
     status,
@@ -9,19 +11,25 @@ export function json(body: unknown, status = 200): Response {
 }
 
 /** Rejects DNS rebinding as well as cross-origin browser requests. */
-export function isTrustedRequest(request: Request): boolean {
+export function allowedHostname(request: Request): string | null {
   const host = request.headers.get('host') ?? ''
   const extra = (process.env.VOXGUARD_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean)
   let hostname = ''
   try {
     hostname = new URL(`http://${host}`).hostname
   } catch {
-    return false
+    return null
   }
-  if (!['localhost', '127.0.0.1', '[::1]', ...extra].includes(hostname)) return false
+  if (!['localhost', '127.0.0.1', '[::1]', ...extra].includes(hostname)) return null
   const origin = request.headers.get('origin')
-  if (origin && origin !== `http://${host}` && origin !== `https://${host}`) return false
-  return request.headers.get('sec-fetch-site') !== 'cross-site'
+  if (origin && origin !== `http://${host}` && origin !== `https://${host}`) return null
+  return request.headers.get('sec-fetch-site') === 'cross-site' ? null : hostname
+}
+
+/** An allowed origin that is also signed in, where sign-in applies. */
+export function isTrustedRequest(request: Request): boolean {
+  const hostname = allowedHostname(request)
+  return hostname !== null && hasAccess(request.headers.get('cookie') ?? '', hostname)
 }
 
 export function createRateLimiter(limit: number, windowMs = 60_000) {
@@ -36,8 +44,8 @@ export function createRateLimiter(limit: number, windowMs = 60_000) {
   }
 }
 
-/** Reads a JSON body, stopping as soon as it exceeds `limit` bytes. */
-export async function readJson(request: Request, limit: number): Promise<any> {
+/** Reads a body, stopping as soon as it exceeds `limit` bytes. */
+export async function readText(request: Request, limit: number): Promise<string> {
   const decoder = new TextDecoder()
   let text = ''
   let size = 0
@@ -46,6 +54,10 @@ export async function readJson(request: Request, limit: number): Promise<any> {
     if (size > limit) throw Object.assign(new Error('request body too large'), { statusCode: 413 })
     text += decoder.decode(chunk, { stream: true })
   }
-  text += decoder.decode()
+  return text + decoder.decode()
+}
+
+export async function readJson(request: Request, limit: number): Promise<any> {
+  const text = await readText(request, limit)
   return text ? JSON.parse(text) : {}
 }

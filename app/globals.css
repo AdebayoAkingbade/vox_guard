@@ -168,3 +168,5 @@
   .verdict.CAUTION { border-color: #b54708; background: #fffaeb; }
   .verdict h2 { font-size: 22px; color: var(--text-dark); }
   .verdict ul { padding-left: 20px; }
+  .check input[type="password"] { width: 100%; padding: 12px; font: inherit;
+       border: 1px solid var(--border); border-radius: var(--radius-sm); }
