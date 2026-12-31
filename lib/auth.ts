@@ -8,7 +8,7 @@ export const MIN_PASSWORD_CHARS = 12
 
 const configured = () => process.env.VOXGUARD_PASSWORD ?? ''
 export const isPasswordUsable = () => configured().length >= MIN_PASSWORD_CHARS
-const isDeployment = () => Boolean(process.env.VOXGUARD_ALLOWED_HOSTS || process.env.RENDER)
+const isDeployment = () => Boolean(process.env.VOXGUARD_ALLOWED_HOSTS || process.env.RENDER || process.env.VERCEL)
 
 // Derived from the password, so changing the password signs everyone out.
 let cached: { password: string; key: Buffer } | undefined

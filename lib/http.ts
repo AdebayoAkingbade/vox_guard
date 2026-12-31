@@ -14,6 +14,13 @@ export function json(body: unknown, status = 200): Response {
 export function allowedHostname(request: Request): string | null {
   const host = request.headers.get('host') ?? ''
   const extra = (process.env.VOXGUARD_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean)
+  // Vercel provides its own addresses; custom domains still need the list above.
+  if (process.env.VERCEL) {
+    for (const name of ['VERCEL_URL', 'VERCEL_BRANCH_URL', 'VERCEL_PROJECT_PRODUCTION_URL']) {
+      const address = process.env[name]
+      if (address) extra.push(address)
+    }
+  }
   let hostname = ''
   try {
     hostname = new URL(`http://${host}`).hostname

@@ -10,6 +10,8 @@ afterEach(() => {
   delete process.env.VOXGUARD_PASSWORD
   delete process.env.VOXGUARD_ALLOWED_HOSTS
   delete process.env.RENDER
+  delete process.env.VERCEL
+  delete process.env.VERCEL_URL
 })
 
 test('local use without a password stays open', () => {
@@ -48,6 +50,17 @@ test('billed routes refuse a deployed visitor who has not signed in', () => {
   process.env.VOXGUARD_PASSWORD = PASSWORD
   const request = (headers: Record<string, string>) =>
     new Request('https://app.example.com/token', { headers: { host: 'app.example.com', ...headers } })
+  assert.equal(isTrustedRequest(request({})), false)
+  assert.equal(isTrustedRequest(request({ cookie: cookie(createSession()) })), true)
+})
+
+test('on Vercel its own address is allowed, but only after sign-in', () => {
+  process.env.VERCEL = '1'
+  process.env.VERCEL_URL = 'vox-guard.vercel.app'
+  const request = (headers: Record<string, string>) =>
+    new Request('https://vox-guard.vercel.app/token', { headers: { host: 'vox-guard.vercel.app', ...headers } })
+  assert.equal(isTrustedRequest(request({})), false)
+  process.env.VOXGUARD_PASSWORD = PASSWORD
   assert.equal(isTrustedRequest(request({})), false)
   assert.equal(isTrustedRequest(request({ cookie: cookie(createSession()) })), true)
 })
