@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: voice-agent
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npx next start -H 0.0.0.0 -p $PORT
+    envVars:
+      # Your public hostname, e.g. voice-agent.onrender.com. Without it the voice
+      # and AMD routes answer local requests only.
+      - key: VOXGUARD_ALLOWED_HOSTS
+        sync: false
+      # sync: false is what makes Render prompt for a value during Blueprint
+      # creation. Everything below with a literal value is set for you and can
+      # be changed afterwards under Environment on the service.
+      # Sign-in password, at least 12 characters. A deployment without it
+      # refuses the console and every route that spends your API keys.
+      - key: VOXGUARD_PASSWORD
+        sync: false
+      - key: ASSEMBLYAI_API_KEY
+        sync: false
+      # Which agents/<name>.jsonc the service publishes on boot.
+      - key: AGENT
+        value: minimal
+      # Paste an id from your .env here to serve that exact agent. Left empty,
+      # the service publishes AGENT itself and reuses the agent of the same
+      # name on later restarts.
+      - key: AGENT_ID
+        value: ''
